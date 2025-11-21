@@ -4,7 +4,7 @@ const getFPS = (rate: FrameRate): number => {
   return rate === FrameRate.FPS_23_98 ? 24 : 30;
 };
 
-const isDropFrame = (tc: string, rate: FrameRate): boolean => {
+export const isDropFrame = (tc: string, rate: FrameRate): boolean => {
   // If user selected 23.98, assume NDF.
   if (rate === FrameRate.FPS_23_98) return false;
   // If 29.97, check separator; typically ';' indicates Drop Frame in CMX3600
