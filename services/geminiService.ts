@@ -66,13 +66,21 @@ export const parseEDLWithGemini = async (
     // Safely access process.env to avoid reference errors in some browser environments
     if (typeof process !== 'undefined' && process.env) {
       apiKey = process.env.API_KEY;
+
+      // Helpful check for common variable naming mistake
+      if (!apiKey && (process.env as any)['GEMINI_API_KEY']) {
+        throw new Error("Configuration Error: Found 'GEMINI_API_KEY', but this app requires the variable to be named exactly 'API_KEY'. Please rename it in your Environment Variables.");
+      }
     }
-  } catch (e) {
+  } catch (e: any) {
+    if (e.message && e.message.includes("Configuration Error")) {
+        throw e;
+    }
     console.warn("Could not access process.env:", e);
   }
 
   if (!apiKey) {
-    throw new Error("API Key not found. Please add 'API_KEY' to your Vercel Project Settings -> Environment Variables. IMPORTANT: You must REDEPLOY the app after adding the key.");
+    throw new Error("API Key not found. Please add 'API_KEY' (exact name) to your Vercel Project Settings -> Environment Variables. IMPORTANT: You must REDEPLOY the app after adding the key.");
   }
 
   // 1. Pre-validation
@@ -172,13 +180,13 @@ export const parseEDLWithGemini = async (
 
   } catch (error: any) {
     // Passthrough known validation errors
-    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit events")) {
+    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit events") || error.message.includes("Configuration Error")) {
       throw error;
     }
     
     // Handle API specific errors
     if (error.message?.includes('400') || error.message?.includes('403') || error.message?.includes('401')) {
-       throw new Error("AI Service Error: Access denied. Please check that your API Key is valid and set correctly in Vercel Environment Variables.");
+       throw new Error("AI Service Error: Access denied. Please check that your API Key is valid and set correctly as 'API_KEY' in Vercel Environment Variables.");
     }
 
     console.error("EDL Parsing Error:", error);
