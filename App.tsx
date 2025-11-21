@@ -3,8 +3,8 @@ import { FileUploader } from './components/FileUploader';
 import { ResultsTable } from './components/ResultsTable';
 import { FrameRate, PullListEntry } from './types';
 import { parseEDLWithGemini } from './services/geminiService';
-import { generateCSV, downloadCSV } from './utils/csvHelper';
-import { Clapperboard, Download, Loader2, Sparkles, Settings2, AlertCircle, AlertTriangle, ExternalLink } from 'lucide-react';
+import { generateExcel, generatePDF } from './utils/exportHelper';
+import { Clapperboard, Loader2, Sparkles, Settings2, AlertCircle, AlertTriangle, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
 
 const App: React.FC = () => {
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -71,14 +71,18 @@ const App: React.FC = () => {
     }
   };
 
-  const handleExport = () => {
+  const getExportName = (ext: string) => {
+    return fileName ? fileName.replace(/\.[^/.]+$/, "") + "_pull_list." + ext : "pull_list." + ext;
+  };
+
+  const handleExportExcel = () => {
     if (validEntries.length === 0) return;
-    
-    // Pass grouped entries directly to maintain the separated list format in CSV
-    // Only valid entries are included here.
-    const csv = generateCSV(groupedEntries);
-    const exportName = fileName ? fileName.replace(/\.[^/.]+$/, "") + "_pull_list.csv" : "pull_list.csv";
-    downloadCSV(csv, exportName);
+    generateExcel(groupedEntries, getExportName('xlsx'));
+  };
+
+  const handleExportPDF = () => {
+    if (validEntries.length === 0) return;
+    generatePDF(groupedEntries, getExportName('pdf'));
   };
 
   return (
@@ -107,7 +111,7 @@ const App: React.FC = () => {
         <div className="max-w-2xl">
           <h2 className="text-3xl font-semibold text-white mb-3">Convert Edit Lists to Production Pull Lists</h2>
           <p className="text-slate-400 text-lg">
-            Upload your sequence file, select your timeline frame rate, and generate a clean, formatted CSV pull list.
+            Upload your sequence file, select your timeline frame rate, and generate a clean, formatted pull list in Excel or PDF.
             <br/>
             <span className="text-sm text-slate-500 mt-2 block">Supports: CMX3600 EDL, FCP7 XML, Premiere Pro XML, CSV, Tab-delimited, and Assemble Lists.</span>
           </p>
@@ -211,13 +215,24 @@ const App: React.FC = () => {
                   3. Output Preview
                 </label>
                 {validEntries.length > 0 && (
-                  <button
-                    onClick={handleExport}
-                    className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-md transition-colors shadow-lg shadow-emerald-900/20"
-                  >
-                    <Download size={16} />
-                    Export CSV
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={handleExportExcel}
+                      className="flex items-center gap-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-md transition-colors shadow-lg shadow-emerald-900/20"
+                      title="Export as Excel"
+                    >
+                      <FileSpreadsheet size={16} />
+                      Excel
+                    </button>
+                    <button
+                      onClick={handleExportPDF}
+                      className="flex items-center gap-2 px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium rounded-md transition-colors shadow-lg shadow-rose-900/20"
+                      title="Export as PDF"
+                    >
+                      <FileText size={16} />
+                      PDF
+                    </button>
+                  </div>
                 )}
              </div>
 
