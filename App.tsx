@@ -39,10 +39,12 @@ const App: React.FC = () => {
   const handleExport = () => {
     if (entries.length === 0) return;
     
-    // For export, we want to export ALL entries, but we might want them sorted by tape
-    // The grouping logic below sorts them for display, let's sort them for CSV too.
+    // For export, we sort by File Name (Description) first, then Tape Name, then TC
     const sortedEntries = [...entries].sort((a, b) => {
-      // Sort by Tape Name first
+      // Sort by File Name (Description)
+      const fileCompare = a.description.localeCompare(b.description);
+      if (fileCompare !== 0) return fileCompare;
+      // Sort by Tape Name
       const tapeCompare = a.tapeName.localeCompare(b.tapeName);
       if (tapeCompare !== 0) return tapeCompare;
       // Then by Source In
@@ -54,21 +56,21 @@ const App: React.FC = () => {
     downloadCSV(csv, exportName);
   };
 
-  // Group entries by Tape Name
+  // Group entries by File Name (Description) as requested
   const groupedEntries = useMemo(() => {
     if (entries.length === 0) return {};
 
     return entries.reduce((acc, entry) => {
-      const tape = entry.tapeName || "Unknown Tape";
-      if (!acc[tape]) {
-        acc[tape] = [];
+      const key = entry.description || "Unknown File";
+      if (!acc[key]) {
+        acc[key] = [];
       }
-      acc[tape].push(entry);
+      acc[key].push(entry);
       return acc;
     }, {} as Record<string, PullListEntry[]>);
   }, [entries]);
 
-  const sortedTapeNames = useMemo(() => {
+  const sortedGroupKeys = useMemo(() => {
     return Object.keys(groupedEntries).sort();
   }, [groupedEntries]);
 
@@ -217,12 +219,12 @@ const App: React.FC = () => {
                  <p>No entries found. Process a file to see results.</p>
                </div>
              ) : (
-               // Render a table for each tape
-               sortedTapeNames.map(tapeName => (
+               // Render a table for each File Name (Group)
+               sortedGroupKeys.map(fileNameKey => (
                  <ResultsTable 
-                   key={tapeName} 
-                   title={tapeName} 
-                   entries={groupedEntries[tapeName]} 
+                   key={fileNameKey} 
+                   title={fileNameKey} 
+                   entries={groupedEntries[fileNameKey]} 
                  />
                ))
              )}

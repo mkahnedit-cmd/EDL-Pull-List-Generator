@@ -78,34 +78,39 @@ const mergeTypes = (type1: string, type2: string): string => {
   return t1; // Fallback
 };
 
-// Consolidate overlapping events on the same tape
+// Consolidate overlapping events on the same tape AND same file
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
-  // 1. Group by Tape
-  const byTape: Record<string, PullListEntry[]> = {};
+  // 1. Group by Tape AND File Name (Description)
+  // We must ensure that different file names get different lists/merges, even if they share a Tape Name (e.g. AX)
+  const bySource: Record<string, PullListEntry[]> = {};
+  
   entries.forEach(e => {
-    // Normalization: Use "UNKNOWN" if tape is missing so we can still merge A/V events that lack tape metadata
     const tape = e.tapeName ? e.tapeName.trim() : "UNKNOWN_TAPE";
-    if (!byTape[tape]) byTape[tape] = [];
-    byTape[tape].push({ ...e }); // Clone to avoid mutation issues
+    const file = e.description ? e.description.trim() : "UNKNOWN_FILE";
+    // Create a composite key to isolate unique media assets
+    const key = `${tape}|${file}`;
+    
+    if (!bySource[key]) bySource[key] = [];
+    bySource[key].push({ ...e }); // Clone to avoid mutation issues
   });
 
   const consolidated: PullListEntry[] = [];
 
-  Object.values(byTape).forEach(tapeEntries => {
-    if (tapeEntries.length === 0) return;
+  Object.values(bySource).forEach(sourceEntries => {
+    if (sourceEntries.length === 0) return;
 
     // 2. Sort by Source IN Frame
     // Secondary sort by Source OUT to ensure deterministic ordering for identical starts
-    tapeEntries.sort((a, b) => {
+    sourceEntries.sort((a, b) => {
        const inDiff = timecodeToFrames(a.sourceIn, frameRate) - timecodeToFrames(b.sourceIn, frameRate);
        if (inDiff !== 0) return inDiff;
        return timecodeToFrames(a.sourceOut, frameRate) - timecodeToFrames(b.sourceOut, frameRate);
     });
 
-    const merged = [tapeEntries[0]];
+    const merged = [sourceEntries[0]];
 
-    for (let i = 1; i < tapeEntries.length; i++) {
-      const current = tapeEntries[i];
+    for (let i = 1; i < sourceEntries.length; i++) {
+      const current = sourceEntries[i];
       const last = merged[merged.length - 1];
 
       const lastIn = timecodeToFrames(last.sourceIn, frameRate);
@@ -130,12 +135,7 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
          // Merge A/V type (e.g. V + A = A/V)
          last.avType = mergeTypes(last.avType, current.avType);
 
-         // Combine descriptions if they are different and reasonably short
-         if (current.description && !last.description.includes(current.description)) {
-             if (last.description.length < 100) {
-                last.description += ` / ${current.description}`;
-             }
-         }
+         // Since we grouped by description, the description is identical. No need to append.
       } else {
         // No overlap, add as new entry
         merged.push(current);

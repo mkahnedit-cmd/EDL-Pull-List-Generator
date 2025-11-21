@@ -28,7 +28,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ entries, title }) =>
     <div className="mb-8">
       {title && (
         <div className="flex items-center gap-2 mb-3 pl-2">
-          <CassetteTape size={20} className="text-indigo-400" />
+          <Film size={20} className="text-indigo-400" />
           <h3 className="text-lg font-semibold text-slate-200">{title}</h3>
           <span className="text-xs text-slate-500 bg-slate-800 px-2 py-0.5 rounded-full border border-slate-700">
             {entries.length} events
@@ -42,6 +42,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ entries, title }) =>
             <thead className="bg-slate-900/50 text-xs uppercase text-slate-400 font-semibold tracking-wider">
               <tr>
                 <th scope="col" className="px-6 py-4 w-16">#</th>
+                <th scope="col" className="px-6 py-4">Tape</th>
                 <th scope="col" className="px-6 py-4">Source IN</th>
                 <th scope="col" className="px-6 py-4">Source OUT</th>
                 <th scope="col" className="px-6 py-4">Type</th>
@@ -52,6 +53,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ entries, title }) =>
               {entries.map((entry, index) => (
                 <tr key={index} className="hover:bg-slate-700/30 transition-colors">
                   <td className="px-6 py-4 font-mono text-slate-500">{index + 1}</td>
+                  <td className="px-6 py-4 font-medium text-slate-400">{entry.tapeName}</td>
                   <td className="px-6 py-4 font-mono text-blue-200">{entry.sourceIn}</td>
                   <td className="px-6 py-4 font-mono text-blue-200">{entry.sourceOut}</td>
                   <td className="px-6 py-4">
