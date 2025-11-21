@@ -81,17 +81,17 @@ const mergeTypes = (type1: string, type2: string): string => {
 // Consolidate overlapping events on the same tape AND same file
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
   // 1. Group strictly by File Name (Description)
-  // We ignore the Tape Name for grouping because different tracks (V1, A1) often show up 
-  // as different "Tapes" in Assemble Lists, but refer to the same media file.
+  // We use normalized descriptions to ensuring grouping works even with minor whitespace differences
   const bySource: Record<string, PullListEntry[]> = {};
   
   entries.forEach(e => {
-    const file = e.description ? e.description.trim() : "UNKNOWN_FILE";
-    // Use only the file name as the key to force A/V merging across different 'tape' labels
-    const key = file;
+    const rawDesc = e.description || "UNKNOWN_FILE";
+    // Normalize: Trim and collapse multiple spaces
+    const normalizedDesc = rawDesc.trim().replace(/\s+/g, ' ');
     
-    if (!bySource[key]) bySource[key] = [];
-    bySource[key].push({ ...e }); // Clone to avoid mutation issues
+    if (!bySource[normalizedDesc]) bySource[normalizedDesc] = [];
+    // Store with normalized description
+    bySource[normalizedDesc].push({ ...e, description: normalizedDesc });
   });
 
   const consolidated: PullListEntry[] = [];
@@ -99,52 +99,57 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
   Object.values(bySource).forEach(sourceEntries => {
     if (sourceEntries.length === 0) return;
 
-    // 2. Sort by Source IN Frame
-    // Secondary sort by Source OUT to ensure deterministic ordering for identical starts
+    // 2. Sort by Source IN Frame, then OUT Frame
     sourceEntries.sort((a, b) => {
-       const inDiff = timecodeToFrames(a.sourceIn, frameRate) - timecodeToFrames(b.sourceIn, frameRate);
-       if (inDiff !== 0) return inDiff;
-       return timecodeToFrames(a.sourceOut, frameRate) - timecodeToFrames(b.sourceOut, frameRate);
+       const inA = timecodeToFrames(a.sourceIn, frameRate);
+       const inB = timecodeToFrames(b.sourceIn, frameRate);
+       if (inA !== inB) return inA - inB;
+       
+       const outA = timecodeToFrames(a.sourceOut, frameRate);
+       const outB = timecodeToFrames(b.sourceOut, frameRate);
+       return outA - outB;
     });
 
-    const merged = [sourceEntries[0]];
+    // 3. Merge Loop
+    // We iterate through sorted entries and merge any that overlap or touch.
+    const merged: PullListEntry[] = [];
+    let currentMerge = sourceEntries[0];
+    // Cache frames to avoid repeated calculations
+    let currentMergeOutFrame = timecodeToFrames(currentMerge.sourceOut, frameRate);
 
     for (let i = 1; i < sourceEntries.length; i++) {
-      const current = sourceEntries[i];
-      const last = merged[merged.length - 1];
+      const nextEntry = sourceEntries[i];
+      const nextInFrame = timecodeToFrames(nextEntry.sourceIn, frameRate);
+      const nextOutFrame = timecodeToFrames(nextEntry.sourceOut, frameRate);
 
-      const lastIn = timecodeToFrames(last.sourceIn, frameRate);
-      const lastOut = timecodeToFrames(last.sourceOut, frameRate);
-      const currIn = timecodeToFrames(current.sourceIn, frameRate);
-      const currOut = timecodeToFrames(current.sourceOut, frameRate);
-
-      // 3. Check for Overlap, Contiguity, or Containment
-      // Overlap exists if Current IN <= Last OUT.
-      // This handles:
-      // - Identical events (same In/Out)
-      // - Contiguous events (Current In == Last Out)
-      // - Partial overlaps (Current In < Last Out)
-      // - Full containment (Current In >= Last In AND Current Out <= Last Out)
-      if (currIn <= lastOut) {
-         // Determine new extents (Earliest In, Latest Out)
-         const newOutFrame = Math.max(lastOut, currOut);
-         const newInFrame = Math.min(lastIn, currIn);
-         
-         const useDrop = isDropFrame(last.sourceOut, frameRate);
-         
-         // Update the last entry with merged data
-         last.sourceIn = framesToTimecode(newInFrame, frameRate, useDrop);
-         last.sourceOut = framesToTimecode(newOutFrame, frameRate, useDrop);
-         
-         // Merge A/V type (e.g. V + A = A/V)
-         last.avType = mergeTypes(last.avType, current.avType);
-
-         // Description is identical due to grouping.
+      // Check for overlap or contiguity (Next Start <= Current End)
+      // This merges overlapping ranges (A/V vs V) and adjacent clips.
+      if (nextInFrame <= currentMergeOutFrame) {
+        // Overlap detected: Merge logic
+        
+        // 1. Extend Out point if next entry ends later
+        if (nextOutFrame > currentMergeOutFrame) {
+          currentMergeOutFrame = nextOutFrame;
+          // Re-calculate Timecode string for the new Out point
+          // Maintain drop-frame format consistency from the original entry
+          const useDrop = isDropFrame(currentMerge.sourceOut, frameRate);
+          currentMerge.sourceOut = framesToTimecode(currentMergeOutFrame, frameRate, useDrop);
+        }
+        
+        // 2. Merge AV Type (e.g. V + A = A/V)
+        currentMerge.avType = mergeTypes(currentMerge.avType, nextEntry.avType);
+        
+        // Description is already identical due to grouping
       } else {
-        // No overlap, add as new entry
-        merged.push(current);
+        // No overlap: Commit current merge and start a new one
+        merged.push(currentMerge);
+        currentMerge = nextEntry;
+        currentMergeOutFrame = nextOutFrame;
       }
     }
+    // Commit the final entry
+    merged.push(currentMerge);
+    
     consolidated.push(...merged);
   });
 
@@ -208,8 +213,8 @@ export const parseEDLWithGemini = async (
 
       return {
         tapeName: tape,
-        sourceIn: entry.sourceIn,
-        sourceOut: entry.sourceOut,
+        sourceIn: entry.sourceIn.trim(),
+        sourceOut: entry.sourceOut.trim(),
         avType: type,
         description: entry.description || ""
       };
