@@ -14,6 +14,25 @@ const App: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Group entries by File Name (Description) as requested
+  // Defined before handlers so it can be used in handleExport
+  const groupedEntries = useMemo(() => {
+    if (entries.length === 0) return {};
+
+    return entries.reduce((acc, entry) => {
+      const key = entry.description || "Unknown File";
+      if (!acc[key]) {
+        acc[key] = [];
+      }
+      acc[key].push(entry);
+      return acc;
+    }, {} as Record<string, PullListEntry[]>);
+  }, [entries]);
+
+  const sortedGroupKeys = useMemo(() => {
+    return Object.keys(groupedEntries).sort();
+  }, [groupedEntries]);
+
   const handleFileLoaded = (content: string, name: string) => {
     setFileContent(content);
     setFileName(name);
@@ -39,40 +58,11 @@ const App: React.FC = () => {
   const handleExport = () => {
     if (entries.length === 0) return;
     
-    // For export, we sort by File Name (Description) first, then Tape Name, then TC
-    const sortedEntries = [...entries].sort((a, b) => {
-      // Sort by File Name (Description)
-      const fileCompare = a.description.localeCompare(b.description);
-      if (fileCompare !== 0) return fileCompare;
-      // Sort by Tape Name
-      const tapeCompare = a.tapeName.localeCompare(b.tapeName);
-      if (tapeCompare !== 0) return tapeCompare;
-      // Then by Source In
-      return a.sourceIn.localeCompare(b.sourceIn);
-    });
-
-    const csv = generateCSV(sortedEntries);
+    // Pass grouped entries directly to maintain the separated list format in CSV
+    const csv = generateCSV(groupedEntries);
     const exportName = fileName ? fileName.replace(/\.[^/.]+$/, "") + "_pull_list.csv" : "pull_list.csv";
     downloadCSV(csv, exportName);
   };
-
-  // Group entries by File Name (Description) as requested
-  const groupedEntries = useMemo(() => {
-    if (entries.length === 0) return {};
-
-    return entries.reduce((acc, entry) => {
-      const key = entry.description || "Unknown File";
-      if (!acc[key]) {
-        acc[key] = [];
-      }
-      acc[key].push(entry);
-      return acc;
-    }, {} as Record<string, PullListEntry[]>);
-  }, [entries]);
-
-  const sortedGroupKeys = useMemo(() => {
-    return Object.keys(groupedEntries).sort();
-  }, [groupedEntries]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 selection:bg-blue-500/30 font-sans">
