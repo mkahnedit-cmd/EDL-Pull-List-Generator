@@ -1,0 +1,92 @@
+import { GoogleGenAI, Type } from "@google/genai";
+
+const SYSTEM_INSTRUCTION = `
+You are an expert Video Post-Production Assistant specialized in parsing CMX3600 Edit Decision Lists (EDLs).
+Your task is to extract specific data points to create a "Pull List" for a production house.
+You must accurately identify:
+1. Source Timecode In
+2. Source Timecode Out
+3. Channels (Audio/Video/Both) - usually denoted as V, A, A2, AA, etc. in the EDL. Map this to "V", "A", or "A/V".
+4. Description/Clip Name - This is often found in the comments following the edit line (lines starting with * FROM CLIP NAME: or just *).
+
+Rules:
+- Do not invent timecodes. Use exactly what is in the file.
+- Ignore record timecodes (the second set of timecodes in a standard CMX line).
+- Ignore purely black filler or gaps if requested, but generally list all source events.
+- If a line looks malformed or is missing critical timecodes, skip it to avoid corrupting the list.
+- Ensure all timecodes follow the format HH:MM:SS:FF or HH:MM:SS;FF.
+`;
+
+export default async function handler(req: any, res: any) {
+  if (req.method !== 'POST') {
+    return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  // Securely access the key from the server environment
+  // We check for API_KEY first, but fallback to GEMINI_API_KEY to be helpful based on your previous setup
+  const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
+
+  if (!apiKey) {
+    console.error("API Key missing in server environment.");
+    return res.status(500).json({ error: "Server configuration error: API_KEY is missing." });
+  }
+
+  try {
+    const { edlContent, frameRate } = req.body;
+
+    if (!edlContent) {
+      return res.status(400).json({ error: "EDL content is required." });
+    }
+
+    const ai = new GoogleGenAI({ apiKey });
+
+    const prompt = `
+    Frame Rate Context: ${frameRate} fps.
+    
+    Parse the following EDL content and extract the edit events.
+    Return a clean list of events containing Source In, Source Out, Type, and Description.
+    
+    EDL CONTENT:
+    ${edlContent}
+  `;
+
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: prompt,
+      config: {
+        systemInstruction: SYSTEM_INSTRUCTION,
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            entries: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  sourceIn: { type: Type.STRING, description: "The source IN timecode (HH:MM:SS:FF)" },
+                  sourceOut: { type: Type.STRING, description: "The source OUT timecode (HH:MM:SS:FF)" },
+                  avType: { type: Type.STRING, description: "V, A, or A/V" },
+                  description: { type: Type.STRING, description: "Clip name or comment description" }
+                },
+                required: ["sourceIn", "sourceOut", "avType", "description"]
+              }
+            }
+          }
+        }
+      }
+    });
+
+    const jsonText = response.text;
+    if (!jsonText) {
+      return res.status(500).json({ error: "The AI service returned an empty response." });
+    }
+
+    const parsed = JSON.parse(jsonText);
+    return res.status(200).json(parsed);
+
+  } catch (error: any) {
+    console.error("API Route Error:", error);
+    return res.status(500).json({ error: error.message || "Internal Server Error" });
+  }
+}
