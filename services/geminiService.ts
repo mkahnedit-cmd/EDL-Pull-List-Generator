@@ -80,18 +80,26 @@ const mergeTypes = (type1: string, type2: string): string => {
 
 // Consolidate overlapping events on the same tape AND same file
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
-  // 1. Group strictly by File Name (Description)
-  // We use normalized descriptions to ensuring grouping works even with minor whitespace differences
+  // 1. Group by File Name (Description) OR Tape Name if Description is missing
+  // This ensures that even if AI fails to parse a description in a columnar list, 
+  // we fall back to Tape Name so events from the same source still merge.
   const bySource: Record<string, PullListEntry[]> = {};
   
   entries.forEach(e => {
-    const rawDesc = e.description || "UNKNOWN_FILE";
-    // Normalize: Trim and collapse multiple spaces
-    const normalizedDesc = rawDesc.trim().replace(/\s+/g, ' ');
+    // Determine the Grouping Key
+    let rawKey = e.description;
+    if (!rawKey || rawKey.trim() === "") {
+      rawKey = e.tapeName || "UNKNOWN_SOURCE";
+    }
+
+    // Normalize: Trim and collapse multiple spaces to ensure consistent grouping
+    const normalizedKey = rawKey.trim().replace(/\s+/g, ' ');
     
-    if (!bySource[normalizedDesc]) bySource[normalizedDesc] = [];
-    // Store with normalized description
-    bySource[normalizedDesc].push({ ...e, description: normalizedDesc });
+    if (!bySource[normalizedKey]) bySource[normalizedKey] = [];
+    
+    // Important: Update the entry's description to match the normalized key
+    // This ensures the UI and CSV export group them under the exact same header.
+    bySource[normalizedKey].push({ ...e, description: normalizedKey });
   });
 
   const consolidated: PullListEntry[] = [];
@@ -99,15 +107,11 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
   Object.values(bySource).forEach(sourceEntries => {
     if (sourceEntries.length === 0) return;
 
-    // 2. Sort by Source IN Frame, then OUT Frame
+    // 2. Sort by Source IN Frame
     sourceEntries.sort((a, b) => {
        const inA = timecodeToFrames(a.sourceIn, frameRate);
        const inB = timecodeToFrames(b.sourceIn, frameRate);
-       if (inA !== inB) return inA - inB;
-       
-       const outA = timecodeToFrames(a.sourceOut, frameRate);
-       const outB = timecodeToFrames(b.sourceOut, frameRate);
-       return outA - outB;
+       return inA - inB;
     });
 
     // 3. Merge Loop
@@ -123,11 +127,14 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
       const nextOutFrame = timecodeToFrames(nextEntry.sourceOut, frameRate);
 
       // Check for overlap or contiguity (Next Start <= Current End)
-      // This merges overlapping ranges (A/V vs V) and adjacent clips.
+      // Since we sorted by IN, Next Start is always >= Current Start.
+      // If Next Start is <= Current End, they touch or overlap.
       if (nextInFrame <= currentMergeOutFrame) {
         // Overlap detected: Merge logic
         
         // 1. Extend Out point if next entry ends later
+        // This handles cases where nextEntry is completely inside (no extension)
+        // or extends beyond the current merge.
         if (nextOutFrame > currentMergeOutFrame) {
           currentMergeOutFrame = nextOutFrame;
           // Re-calculate Timecode string for the new Out point
@@ -137,9 +144,9 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
         }
         
         // 2. Merge AV Type (e.g. V + A = A/V)
+        // Always merge types if they overlap, even if one is fully contained in the other.
         currentMerge.avType = mergeTypes(currentMerge.avType, nextEntry.avType);
         
-        // Description is already identical due to grouping
       } else {
         // No overlap: Commit current merge and start a new one
         merged.push(currentMerge);
@@ -198,8 +205,8 @@ export const parseEDLWithGemini = async (
 
     // 3. Validating and Normalizing Data
     const normalizedEntries: PullListEntry[] = parsed.entries.map((entry: any, index: number) => {
-      // Fallback for missing tape name to ensure grouping works
-      const tape = entry.tapeName || "UNKNOWN_TAPE";
+      // Fallback for missing tape name to ensure parsing logic has data
+      const tape = entry.tapeName || "";
       
       if (!entry.sourceIn) throw new Error(`Row ${index + 1}: Missing Source IN`);
       if (!entry.sourceOut) throw new Error(`Row ${index + 1}: Missing Source OUT`);
@@ -220,12 +227,10 @@ export const parseEDLWithGemini = async (
       };
     });
 
-    // 4. Consolidate Overlapping Events (Merge A+V, J-Cuts, etc.)
-    // This happens BEFORE handles to ensure we merge based on actual editorial overlaps.
-    const consolidatedEntries = consolidateEvents(normalizedEntries, frameRate);
-
-    // 5. Apply Handles (Client Side Business Logic)
-    const finalEntries = consolidatedEntries.map((entry) => {
+    // 4. Apply Handles FIRST (Client Side Business Logic)
+    // We apply handles before consolidation. This ensures that if two clips are close enough
+    // that their handles overlap (e.g., 10 frames apart), they will be merged into a single pull.
+    const entriesWithHandles = normalizedEntries.map((entry) => {
       try {
         // Apply 1 second handles
         return {
@@ -234,12 +239,15 @@ export const parseEDLWithGemini = async (
           sourceOut: applyHandle(entry.sourceOut, frameRate, 1)
         };
       } catch (err: any) {
-        console.warn(`Error processing entry for tape ${entry.tapeName}: ${err.message}`);
+        console.warn(`Error applying handles for tape ${entry.tapeName}: ${err.message}`);
         return entry;
       }
     });
 
-    return finalEntries;
+    // 5. Consolidate Overlapping Events (Merge A+V, J-Cuts, Overlapping Handles)
+    const consolidatedEntries = consolidateEvents(entriesWithHandles, frameRate);
+
+    return consolidatedEntries;
 
   } catch (error: any) {
     // Passthrough specific validation errors
