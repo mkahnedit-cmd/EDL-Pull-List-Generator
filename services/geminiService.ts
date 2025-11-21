@@ -81,15 +81,21 @@ const mergeTypes = (type1: string, type2: string): string => {
 // Consolidate overlapping events on the same tape AND same file
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
   // 1. Group by File Name (Description) OR Tape Name if Description is missing
-  // This ensures that even if AI fails to parse a description in a columnar list, 
-  // we fall back to Tape Name so events from the same source still merge.
   const bySource: Record<string, PullListEntry[]> = {};
   
   entries.forEach(e => {
     // Determine the Grouping Key
     let rawKey = e.description;
-    if (!rawKey || rawKey.trim() === "") {
-      rawKey = e.tapeName || "UNKNOWN_SOURCE";
+    const isDescEmpty = !rawKey || rawKey.trim() === "" || rawKey.toLowerCase() === "unknown";
+
+    if (isDescEmpty) {
+      const isTapeEmpty = !e.tapeName || e.tapeName.trim() === "" || e.tapeName.toLowerCase() === "unknown";
+      // If description is bad, try tape name. If tape name is also bad, mark as UNKNOWN_SOURCE
+      if (!isTapeEmpty) {
+         rawKey = e.tapeName;
+      } else {
+         rawKey = "UNKNOWN_SOURCE";
+      }
     }
 
     // Normalize: Trim and collapse multiple spaces to ensure consistent grouping
@@ -133,8 +139,7 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
         // Overlap detected: Merge logic
         
         // 1. Extend Out point if next entry ends later
-        // This handles cases where nextEntry is completely inside (no extension)
-        // or extends beyond the current merge.
+        // This ensures we always get the "latest timecode" as requested
         if (nextOutFrame > currentMergeOutFrame) {
           currentMergeOutFrame = nextOutFrame;
           // Re-calculate Timecode string for the new Out point
