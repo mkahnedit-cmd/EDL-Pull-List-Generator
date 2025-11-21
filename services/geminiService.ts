@@ -14,11 +14,12 @@ const validateFileStructure = (content: string): void => {
      return; // Valid XML candidate
   }
 
-  const lines = content.split('\n');
-  if (lines.length < 2) {
-     // Might be a single line XML that wasn't caught or just too short
-     if (content.includes('<xmeml') || content.includes('<sequence')) return;
-     throw new Error("The file content is too short.");
+  // Normalize line endings (handle \r, \r\n, \n) and split robustly
+  // This ensures we don't get single-line files from legacy Mac formats
+  const lines = content.split(/\r\n|\r|\n/).filter(line => line.trim().length > 0);
+
+  if (lines.length === 0) {
+     throw new Error("The file content appears to be empty.");
   }
 
   // Check for CMX3600
@@ -26,21 +27,27 @@ const validateFileStructure = (content: string): void => {
   const hasCmxHeader = lines.some(line => /^(TITLE|FCM):/.test(line.trim()));
   if (hasEditLine || hasCmxHeader) return;
 
-  // Check for CSV/Tabular/Columnar
+  // Check for CSV/Tabular/Columnar/Assemble Lists
   // Heuristic: Look for common headers or delimiter patterns with timecodes
-  const commonHeaders = ['tape', 'reel', 'source', 'timecode', 'clip', 'name', 'in', 'out', 'tc', 'cam'];
+  const commonHeaders = ['tape', 'reel', 'source', 'timecode', 'clip', 'name', 'in', 'out', 'tc', 'cam', 'file', 'description', 'duration', 'assemble list', 'footage'];
+  
   const hasColumnarHeader = lines.some(line => {
      const lower = line.toLowerCase();
-     return commonHeaders.some(h => lower.includes(h)) && (line.includes('\t') || line.includes(','));
+     // Check for common delimiters OR just spacing if it looks like a report
+     const hasDelimiters = line.includes('\t') || line.includes(',') || line.includes(';');
+     // Check for at least one header keyword
+     const hasKeyword = commonHeaders.some(h => lower.includes(h));
+     return hasKeyword; // Relaxed check: Removed strict delimiter requirement to support space-separated lists
   });
 
   if (hasColumnarHeader) return;
 
   // Fallback: If it contains valid looking timecodes, we'll let the AI try to parse it
+  // This is crucial for "Assemble Lists" which are just text reports
   const hasTimecode = lines.some(line => /\d{1,2}:\d{2}:\d{2}[:;]\d{2}/.test(line));
   if (hasTimecode) return;
 
-  throw new Error("The file format is not recognized. Supported formats: CMX3600 EDL, FCP7/Premiere XML, CSV, or Tab-delimited lists.");
+  throw new Error("The file format is not recognized. Supported formats: CMX3600 EDL, FCP7/Premiere XML, CSV, Tab-delimited, or Assemble Lists.");
 };
 
 const validateTimecode = (tc: string, frameRate: FrameRate): void => {
@@ -76,7 +83,8 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
   // 1. Group by Tape
   const byTape: Record<string, PullListEntry[]> = {};
   entries.forEach(e => {
-    const tape = e.tapeName || "UNKNOWN";
+    // Normalization: Use "UNKNOWN" if tape is missing so we can still merge A/V events that lack tape metadata
+    const tape = e.tapeName ? e.tapeName.trim() : "UNKNOWN_TAPE";
     if (!byTape[tape]) byTape[tape] = [];
     byTape[tape].push({ ...e }); // Clone to avoid mutation issues
   });
@@ -87,8 +95,11 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
     if (tapeEntries.length === 0) return;
 
     // 2. Sort by Source IN Frame
+    // Secondary sort by Source OUT to ensure deterministic ordering for identical starts
     tapeEntries.sort((a, b) => {
-       return timecodeToFrames(a.sourceIn, frameRate) - timecodeToFrames(b.sourceIn, frameRate);
+       const inDiff = timecodeToFrames(a.sourceIn, frameRate) - timecodeToFrames(b.sourceIn, frameRate);
+       if (inDiff !== 0) return inDiff;
+       return timecodeToFrames(a.sourceOut, frameRate) - timecodeToFrames(b.sourceOut, frameRate);
     });
 
     const merged = [tapeEntries[0]];
@@ -104,22 +115,23 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
 
       // 3. Check for Overlap or Contiguity
       // Overlap exists if Current IN <= Last OUT.
-      // We merge them to create a single pull range.
+      // This automatically handles identical timecodes (since Start <= End).
       if (currIn <= lastOut) {
-         // Determine new extents
+         // Determine new extents (Earliest In, Latest Out)
          const newOutFrame = Math.max(lastOut, currOut);
-         const newInFrame = Math.min(lastIn, currIn); // Should be lastIn due to sort, but handling J-Cuts safely
+         const newInFrame = Math.min(lastIn, currIn);
          
          const useDrop = isDropFrame(last.sourceOut, frameRate);
          
          // Update the last entry with merged data
          last.sourceIn = framesToTimecode(newInFrame, frameRate, useDrop);
          last.sourceOut = framesToTimecode(newOutFrame, frameRate, useDrop);
+         
+         // Merge A/V type (e.g. V + A = A/V)
          last.avType = mergeTypes(last.avType, current.avType);
 
-         // Combine descriptions if they are different
+         // Combine descriptions if they are different and reasonably short
          if (current.description && !last.description.includes(current.description)) {
-             // Avoid super long strings if many small clips merge
              if (last.description.length < 100) {
                 last.description += ` / ${current.description}`;
              }
@@ -177,6 +189,9 @@ export const parseEDLWithGemini = async (
 
     // 3. Validating and Normalizing Data
     const normalizedEntries: PullListEntry[] = parsed.entries.map((entry: any, index: number) => {
+      // Fallback for missing tape name to ensure grouping works
+      const tape = entry.tapeName || "UNKNOWN_TAPE";
+      
       if (!entry.sourceIn) throw new Error(`Row ${index + 1}: Missing Source IN`);
       if (!entry.sourceOut) throw new Error(`Row ${index + 1}: Missing Source OUT`);
       
@@ -184,13 +199,14 @@ export const parseEDLWithGemini = async (
       validateTimecode(entry.sourceIn, frameRate);
       validateTimecode(entry.sourceOut, frameRate);
       
-      if (!entry.avType) throw new Error(`Row ${index + 1}: Missing A/V Type`);
+      // Default to V if missing, or trust AI
+      const type = entry.avType || "V";
 
       return {
-        tapeName: entry.tapeName || "UNKNOWN_TAPE",
+        tapeName: tape,
         sourceIn: entry.sourceIn,
         sourceOut: entry.sourceOut,
-        avType: entry.avType,
+        avType: type,
         description: entry.description || ""
       };
     });

@@ -67,7 +67,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({ onFileLoaded, fileNa
             <div>
               <p className="text-lg font-medium text-slate-200">Upload List File</p>
               <p className="text-sm text-slate-400 mt-1">Drag and drop or click to select</p>
-              <p className="text-xs text-slate-500 mt-2">Supports .edl, .xml, .csv, .txt</p>
+              <p className="text-xs text-slate-500 mt-2">Supports .edl, .xml, .csv, .tsv, .txt</p>
             </div>
           </>
         )}

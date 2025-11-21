@@ -100,7 +100,7 @@ const App: React.FC = () => {
           <p className="text-slate-400 text-lg">
             Upload your sequence file, select your timeline frame rate, and generate a clean, formatted CSV pull list.
             <br/>
-            <span className="text-sm text-slate-500 mt-2 block">Supports: CMX3600 EDL, FCP7 XML, Premiere Pro XML, CSV, and Tab-delimited lists.</span>
+            <span className="text-sm text-slate-500 mt-2 block">Supports: CMX3600 EDL, FCP7 XML, Premiere Pro XML, CSV, Tab-delimited, and Assemble Lists.</span>
           </p>
         </div>
 
