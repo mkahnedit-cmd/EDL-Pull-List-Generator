@@ -3,6 +3,7 @@ export interface PullListEntry {
   sourceOut: string;
   avType: string;
   description: string;
+  tapeName: string;
 }
 
 export enum FrameRate {

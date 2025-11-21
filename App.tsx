@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { FileUploader } from './components/FileUploader';
 import { ResultsTable } from './components/ResultsTable';
 import { FrameRate, PullListEntry } from './types';
@@ -38,10 +38,39 @@ const App: React.FC = () => {
 
   const handleExport = () => {
     if (entries.length === 0) return;
-    const csv = generateCSV(entries);
+    
+    // For export, we want to export ALL entries, but we might want them sorted by tape
+    // The grouping logic below sorts them for display, let's sort them for CSV too.
+    const sortedEntries = [...entries].sort((a, b) => {
+      // Sort by Tape Name first
+      const tapeCompare = a.tapeName.localeCompare(b.tapeName);
+      if (tapeCompare !== 0) return tapeCompare;
+      // Then by Source In
+      return a.sourceIn.localeCompare(b.sourceIn);
+    });
+
+    const csv = generateCSV(sortedEntries);
     const exportName = fileName ? fileName.replace(/\.[^/.]+$/, "") + "_pull_list.csv" : "pull_list.csv";
     downloadCSV(csv, exportName);
   };
+
+  // Group entries by Tape Name
+  const groupedEntries = useMemo(() => {
+    if (entries.length === 0) return {};
+
+    return entries.reduce((acc, entry) => {
+      const tape = entry.tapeName || "Unknown Tape";
+      if (!acc[tape]) {
+        acc[tape] = [];
+      }
+      acc[tape].push(entry);
+      return acc;
+    }, {} as Record<string, PullListEntry[]>);
+  }, [entries]);
+
+  const sortedTapeNames = useMemo(() => {
+    return Object.keys(groupedEntries).sort();
+  }, [groupedEntries]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-200 selection:bg-blue-500/30 font-sans">
@@ -95,7 +124,6 @@ const App: React.FC = () => {
               </div>
               
               <div className="bg-slate-900 rounded-lg p-1 border border-slate-800 flex relative">
-                 {/* Sliding background logic could go here, but simple buttons work well for accessibility */}
                  <button
                     onClick={() => setFrameRate(FrameRate.FPS_23_98)}
                     className={`flex-1 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
@@ -182,7 +210,20 @@ const App: React.FC = () => {
                 )}
              </div>
 
-             <ResultsTable entries={entries} />
+             {entries.length === 0 ? (
+               <div className="text-center py-12 text-slate-500 border border-slate-800 rounded-lg bg-slate-900/30">
+                 <p>No entries found. Process a file to see results.</p>
+               </div>
+             ) : (
+               // Render a table for each tape
+               sortedTapeNames.map(tapeName => (
+                 <ResultsTable 
+                   key={tapeName} 
+                   title={tapeName} 
+                   entries={groupedEntries[tapeName]} 
+                 />
+               ))
+             )}
           </div>
 
         </div>

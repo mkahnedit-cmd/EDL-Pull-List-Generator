@@ -89,9 +89,13 @@ export const parseEDLWithGemini = async (
         
         if (!entry.avType) throw new Error("Missing A/V Type");
 
+        // Use passed tape name or default if missing (though schema requires it)
+        const tapeName = entry.tapeName || "UNKNOWN_TAPE";
+
         // Apply 1 second handles
         return {
           ...entry,
+          tapeName,
           sourceIn: applyHandle(entry.sourceIn, frameRate, -1),
           sourceOut: applyHandle(entry.sourceOut, frameRate, 1)
         };
