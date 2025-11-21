@@ -30,7 +30,7 @@ const App: React.FC = () => {
       const parsedData = await parseEDLWithGemini(fileContent, frameRate);
       setEntries(parsedData);
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred processing the EDL.");
+      setError(err.message || "An unexpected error occurred processing the list.");
     } finally {
       setIsProcessing(false);
     }
@@ -96,9 +96,11 @@ const App: React.FC = () => {
         
         {/* Intro Text */}
         <div className="max-w-2xl">
-          <h2 className="text-3xl font-semibold text-white mb-3">Convert EDLs to Production Pull Lists</h2>
+          <h2 className="text-3xl font-semibold text-white mb-3">Convert Edit Lists to Production Pull Lists</h2>
           <p className="text-slate-400 text-lg">
-            Upload your CMX3600 EDL, select your timeline frame rate, and generate a clean, formatted CSV pull list ready for the production house.
+            Upload your sequence file, select your timeline frame rate, and generate a clean, formatted CSV pull list.
+            <br/>
+            <span className="text-sm text-slate-500 mt-2 block">Supports: CMX3600 EDL, FCP7 XML, Premiere Pro XML, CSV, and Tab-delimited lists.</span>
           </p>
         </div>
 

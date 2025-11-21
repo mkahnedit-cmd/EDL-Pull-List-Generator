@@ -4,23 +4,43 @@ import { applyHandle } from "../utils/timecodeHelper";
 // Keep validation regex on client for immediate feedback
 const TIMECODE_REGEX = /^\d{1,2}:\d{2}:\d{2}[:;]\d{2}$/;
 
-const validateEDLStructure = (content: string): void => {
+const validateFileStructure = (content: string): void => {
   if (!content || content.trim().length === 0) {
     throw new Error("The uploaded file is empty.");
   }
 
+  // Check for XML
+  if (content.trim().startsWith('<') || content.includes('<?xml')) {
+     return; // Valid XML candidate
+  }
+
   const lines = content.split('\n');
   if (lines.length < 2) {
-    throw new Error("The file content is too short to be a valid EDL.");
+     // Might be a single line XML that wasn't caught or just too short
+     if (content.includes('<xmeml') || content.includes('<sequence')) return;
+     throw new Error("The file content is too short.");
   }
 
-  // Heuristic: Check for EDL headers or standard edit lines
+  // Check for CMX3600
   const hasEditLine = lines.some(line => /^\d{3,}\s+/.test(line.trim()));
-  const hasHeader = lines.some(line => /^(TITLE|FCM):/.test(line.trim()));
+  const hasCmxHeader = lines.some(line => /^(TITLE|FCM):/.test(line.trim()));
+  if (hasEditLine || hasCmxHeader) return;
 
-  if (!hasEditLine && !hasHeader) {
-    throw new Error("The file format is not recognized. Please ensure it is a valid CMX3600 EDL.");
-  }
+  // Check for CSV/Tabular/Columnar
+  // Heuristic: Look for common headers or delimiter patterns with timecodes
+  const commonHeaders = ['tape', 'reel', 'source', 'timecode', 'clip', 'name', 'in', 'out', 'tc', 'cam'];
+  const hasColumnarHeader = lines.some(line => {
+     const lower = line.toLowerCase();
+     return commonHeaders.some(h => lower.includes(h)) && (line.includes('\t') || line.includes(','));
+  });
+
+  if (hasColumnarHeader) return;
+
+  // Fallback: If it contains valid looking timecodes, we'll let the AI try to parse it
+  const hasTimecode = lines.some(line => /\d{1,2}:\d{2}:\d{2}[:;]\d{2}/.test(line));
+  if (hasTimecode) return;
+
+  throw new Error("The file format is not recognized. Supported formats: CMX3600 EDL, FCP7/Premiere XML, CSV, or Tab-delimited lists.");
 };
 
 const validateTimecode = (tc: string, frameRate: FrameRate): void => {
@@ -44,7 +64,7 @@ export const parseEDLWithGemini = async (
   
   // 1. Pre-validation (Client Side)
   try {
-    validateEDLStructure(edlContent);
+    validateFileStructure(edlContent);
   } catch (error: any) {
     throw new Error(`File Validation Error: ${error.message}`);
   }
@@ -74,7 +94,7 @@ export const parseEDLWithGemini = async (
     }
 
     if (parsed.entries.length === 0) {
-        throw new Error("No valid edit events were found. Please verify the EDL content.");
+        throw new Error("No valid edit events were found. Please verify the file content.");
     }
 
     // 3. Post-validation & Apply Handles (Client Side Business Logic)
@@ -114,6 +134,6 @@ export const parseEDLWithGemini = async (
     }
     
     console.error("EDL Parsing Error:", error);
-    throw new Error(error.message || "Failed to process EDL. Please try again.");
+    throw new Error(error.message || "Failed to process file. Please try again.");
   }
 };

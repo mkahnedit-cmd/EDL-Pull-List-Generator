@@ -1,22 +1,42 @@
 import { GoogleGenAI, Type } from "@google/genai";
 
 const SYSTEM_INSTRUCTION = `
-You are an expert Video Post-Production Assistant specialized in parsing CMX3600 Edit Decision Lists (EDLs).
-Your task is to extract specific data points to create a "Pull List" for a production house.
-You must accurately identify:
-1. Tape Name / Reel ID - This is typically the second column in the EDL line (e.g. in "001  AX  V  C", "AX" is the Tape Name).
-2. Source Timecode In
-3. Source Timecode Out
-4. Channels (Audio/Video/Both) - usually denoted as V, A, A2, AA, etc. in the EDL. Map this to "V", "A", or "A/V".
-5. Description/Clip Name - This is often found in the comments following the edit line (lines starting with * FROM CLIP NAME: or just *).
+You are an expert Video Post-Production Assistant specialized in parsing video edit lists including CMX3600 EDL, Final Cut Pro 7 XML (xmeml), and Tab-delimited/CSV spreadsheets.
 
-Rules:
-- Do not invent timecodes. Use exactly what is in the file.
-- Ignore record timecodes (the second set of timecodes in a standard CMX line).
-- Ignore purely black filler or gaps if requested, but generally list all source events.
-- If a line looks malformed or is missing critical timecodes, skip it to avoid corrupting the list.
+Your task is to extract specific data points to create a "Pull List" for a production house.
+You must accurately identify the following for each event:
+1. Tape Name / Reel ID.
+2. Source Timecode In.
+3. Source Timecode Out.
+4. Channels (Audio/Video/Both). Map to "V", "A", or "A/V".
+5. Description/Clip Name.
+
+Instructions by Format:
+
+FORMAT: CMX3600 EDL
+- Tape Name is typically the second column (e.g. in "001  AX  V  C", "AX" is the Tape Name).
+- Ignore record timecodes.
+- Description usually in comments (* FROM CLIP NAME:).
+
+FORMAT: XML (Final Cut Pro 7 / Premiere Pro)
+- Iterate through <clipitem> elements inside <track> or <sequence>.
+- Tape Name: Look for <reel><name>. If missing, look for <file><name> or <name>.
+- Source In/Out: 
+  - Prefer <in> and <out> tags representing the source media time.
+  - If tags are frame counts, use the provided Frame Rate Context to calculate timecode, or look for explicit <timecode> string tags if available. 
+  - Ensure output is HH:MM:SS:FF.
+- Type: Determine based on the <media> parent tag (video/audio).
+- Description: Use <name> of the clipitem.
+
+FORMAT: Tabbed List / CSV / Columnar
+- Identify the header row. Look for columns like "Tape", "Reel", "Source In", "TC In", "In", "Out", "Name", "Clip".
+- Extract data corresponding to these columns.
+- Ignore header rows in the output.
+
+General Rules:
+- Do not invent timecodes.
 - Ensure all timecodes follow the format HH:MM:SS:FF or HH:MM:SS;FF.
-- Consistent Tape Names: Ensure the Tape Name is extracted exactly as it appears (e.g. A001C005).
+- Consistent Tape Names: Ensure the Tape Name is extracted exactly as it appears.
 `;
 
 export default async function handler(req: any, res: any) {
@@ -36,7 +56,7 @@ export default async function handler(req: any, res: any) {
     const { edlContent, frameRate } = req.body;
 
     if (!edlContent) {
-      return res.status(400).json({ error: "EDL content is required." });
+      return res.status(400).json({ error: "Content is required." });
     }
 
     const ai = new GoogleGenAI({ apiKey });
@@ -44,10 +64,11 @@ export default async function handler(req: any, res: any) {
     const prompt = `
     Frame Rate Context: ${frameRate} fps.
     
-    Parse the following EDL content and extract the edit events.
+    Parse the following video edit list content and extract the edit events.
+    Detect the format (EDL, XML, or Columnar) automatically based on the content.
     Return a clean list of events containing Tape Name, Source In, Source Out, Type, and Description.
     
-    EDL CONTENT:
+    FILE CONTENT:
     ${edlContent}
   `;
 
@@ -65,7 +86,7 @@ export default async function handler(req: any, res: any) {
               items: {
                 type: Type.OBJECT,
                 properties: {
-                  tapeName: { type: Type.STRING, description: "The Reel ID or Tape Name (e.g. AX, A001, etc)" },
+                  tapeName: { type: Type.STRING, description: "The Reel ID or Tape Name" },
                   sourceIn: { type: Type.STRING, description: "The source IN timecode (HH:MM:SS:FF)" },
                   sourceOut: { type: Type.STRING, description: "The source OUT timecode (HH:MM:SS:FF)" },
                   avType: { type: Type.STRING, description: "V, A, or A/V" },
