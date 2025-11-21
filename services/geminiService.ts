@@ -80,15 +80,15 @@ const mergeTypes = (type1: string, type2: string): string => {
 
 // Consolidate overlapping events on the same tape AND same file
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
-  // 1. Group by Tape AND File Name (Description)
-  // We must ensure that different file names get different lists/merges, even if they share a Tape Name (e.g. AX)
+  // 1. Group strictly by File Name (Description)
+  // We ignore the Tape Name for grouping because different tracks (V1, A1) often show up 
+  // as different "Tapes" in Assemble Lists, but refer to the same media file.
   const bySource: Record<string, PullListEntry[]> = {};
   
   entries.forEach(e => {
-    const tape = e.tapeName ? e.tapeName.trim() : "UNKNOWN_TAPE";
     const file = e.description ? e.description.trim() : "UNKNOWN_FILE";
-    // Create a composite key to isolate unique media assets
-    const key = `${tape}|${file}`;
+    // Use only the file name as the key to force A/V merging across different 'tape' labels
+    const key = file;
     
     if (!bySource[key]) bySource[key] = [];
     bySource[key].push({ ...e }); // Clone to avoid mutation issues
@@ -118,9 +118,13 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
       const currIn = timecodeToFrames(current.sourceIn, frameRate);
       const currOut = timecodeToFrames(current.sourceOut, frameRate);
 
-      // 3. Check for Overlap or Contiguity
+      // 3. Check for Overlap, Contiguity, or Containment
       // Overlap exists if Current IN <= Last OUT.
-      // This automatically handles identical timecodes (since Start <= End).
+      // This handles:
+      // - Identical events (same In/Out)
+      // - Contiguous events (Current In == Last Out)
+      // - Partial overlaps (Current In < Last Out)
+      // - Full containment (Current In >= Last In AND Current Out <= Last Out)
       if (currIn <= lastOut) {
          // Determine new extents (Earliest In, Latest Out)
          const newOutFrame = Math.max(lastOut, currOut);
@@ -135,7 +139,7 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
          // Merge A/V type (e.g. V + A = A/V)
          last.avType = mergeTypes(last.avType, current.avType);
 
-         // Since we grouped by description, the description is identical. No need to append.
+         // Description is identical due to grouping.
       } else {
         // No overlap, add as new entry
         merged.push(current);

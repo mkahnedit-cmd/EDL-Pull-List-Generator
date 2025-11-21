@@ -1,6 +1,6 @@
 import React from 'react';
 import { PullListEntry } from '../types';
-import { Film, Volume2, MonitorPlay, CassetteTape } from 'lucide-react';
+import { Film, Volume2, MonitorPlay } from 'lucide-react';
 
 interface ResultsTableProps {
   entries: PullListEntry[];
@@ -42,18 +42,15 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ entries, title }) =>
             <thead className="bg-slate-900/50 text-xs uppercase text-slate-400 font-semibold tracking-wider">
               <tr>
                 <th scope="col" className="px-6 py-4 w-16">#</th>
-                <th scope="col" className="px-6 py-4">Tape</th>
                 <th scope="col" className="px-6 py-4">Source IN</th>
                 <th scope="col" className="px-6 py-4">Source OUT</th>
                 <th scope="col" className="px-6 py-4">Type</th>
-                <th scope="col" className="px-6 py-4 w-1/3">File Name</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-700">
               {entries.map((entry, index) => (
                 <tr key={index} className="hover:bg-slate-700/30 transition-colors">
                   <td className="px-6 py-4 font-mono text-slate-500">{index + 1}</td>
-                  <td className="px-6 py-4 font-medium text-slate-400">{entry.tapeName}</td>
                   <td className="px-6 py-4 font-mono text-blue-200">{entry.sourceIn}</td>
                   <td className="px-6 py-4 font-mono text-blue-200">{entry.sourceOut}</td>
                   <td className="px-6 py-4">
@@ -62,7 +59,6 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ entries, title }) =>
                       <span>{entry.avType}</span>
                     </div>
                   </td>
-                  <td className="px-6 py-4 font-medium text-white">{entry.description}</td>
                 </tr>
               ))}
             </tbody>

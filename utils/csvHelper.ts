@@ -1,11 +1,11 @@
 import { PullListEntry } from '../types';
 
 export const generateCSV = (data: PullListEntry[]): string => {
-  // Add Tape Name to headers
-  const headers = ['Tape Name', 'Source TC In', 'Source TC Out', 'A/V', 'File Name'];
+  // Add headers - Removed Tape Name to align with simplified view, 
+  // but kept File Name as a column so the CSV rows are identifiable.
+  const headers = ['Source TC In', 'Source TC Out', 'A/V', 'File Name'];
   
   const rows = data.map(entry => [
-    `"${entry.tapeName}"`, // Add tape name column
     `"${entry.sourceIn}"`, // Quote to prevent excel auto-formatting messing up TCs
     `"${entry.sourceOut}"`,
     `"${entry.avType}"`,
