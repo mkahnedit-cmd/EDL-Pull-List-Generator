@@ -4,7 +4,7 @@ import { ResultsTable } from './components/ResultsTable';
 import { FrameRate, PullListEntry } from './types';
 import { parseEDLWithGemini } from './services/geminiService';
 import { generateCSV, downloadCSV } from './utils/csvHelper';
-import { Clapperboard, Download, Loader2, Sparkles, Settings2, AlertCircle } from 'lucide-react';
+import { Clapperboard, Download, Loader2, Sparkles, Settings2, AlertCircle, ExternalLink } from 'lucide-react';
 
 const App: React.FC = () => {
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -146,9 +146,21 @@ const App: React.FC = () => {
             </button>
 
             {error && (
-              <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4 flex items-start gap-3 text-red-200 text-sm">
-                <AlertCircle size={18} className="mt-0.5 shrink-0" />
-                <p>{error}</p>
+              <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4 flex flex-col gap-2 text-red-200 text-sm animate-in fade-in slide-in-from-top-2">
+                <div className="flex items-start gap-3">
+                  <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-400" />
+                  <p className="leading-snug">{error}</p>
+                </div>
+                {error.toLowerCase().includes('api key') && (
+                  <a 
+                    href="https://aistudio.google.com/app/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ml-8 flex items-center gap-1 text-blue-400 hover:text-blue-300 underline underline-offset-2 text-xs font-medium w-fit transition-colors"
+                  >
+                    Get a free API Key <ExternalLink size={10} />
+                  </a>
+                )}
               </div>
             )}
           </div>

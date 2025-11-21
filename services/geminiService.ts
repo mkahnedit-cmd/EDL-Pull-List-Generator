@@ -72,7 +72,7 @@ export const parseEDLWithGemini = async (
   }
 
   if (!apiKey) {
-    throw new Error("API Key not found. Please add 'API_KEY' to your Environment Variables (e.g., in Vercel Project Settings).");
+    throw new Error("API Key not found. Please add 'API_KEY' to your Vercel Project Settings -> Environment Variables. IMPORTANT: You must REDEPLOY the app after adding the key.");
   }
 
   // 1. Pre-validation
@@ -178,7 +178,7 @@ export const parseEDLWithGemini = async (
     
     // Handle API specific errors
     if (error.message?.includes('400') || error.message?.includes('403') || error.message?.includes('401')) {
-       throw new Error("AI Service Error: Access denied or bad request. Please check your API Key in the environment variables.");
+       throw new Error("AI Service Error: Access denied. Please check that your API Key is valid and set correctly in Vercel Environment Variables.");
     }
 
     console.error("EDL Parsing Error:", error);
