@@ -61,9 +61,18 @@ export const parseEDLWithGemini = async (
   frameRate: FrameRate
 ): Promise<PullListEntry[]> => {
   
-  const apiKey = process.env.API_KEY;
+  let apiKey: string | undefined;
+  try {
+    // Safely access process.env to avoid reference errors in some browser environments
+    if (typeof process !== 'undefined' && process.env) {
+      apiKey = process.env.API_KEY;
+    }
+  } catch (e) {
+    console.warn("Could not access process.env:", e);
+  }
+
   if (!apiKey) {
-    throw new Error("API Key not configured. Please check your environment variables.");
+    throw new Error("API Key not found. Please add 'API_KEY' to your Environment Variables (e.g., in Vercel Project Settings).");
   }
 
   // 1. Pre-validation
@@ -168,8 +177,8 @@ export const parseEDLWithGemini = async (
     }
     
     // Handle API specific errors
-    if (error.message?.includes('400') || error.message?.includes('403')) {
-       throw new Error("AI Service Error: Access denied or bad request. Please check API Key.");
+    if (error.message?.includes('400') || error.message?.includes('403') || error.message?.includes('401')) {
+       throw new Error("AI Service Error: Access denied or bad request. Please check your API Key in the environment variables.");
     }
 
     console.error("EDL Parsing Error:", error);
