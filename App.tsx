@@ -1,0 +1,182 @@
+import React, { useState } from 'react';
+import { FileUploader } from './components/FileUploader';
+import { ResultsTable } from './components/ResultsTable';
+import { FrameRate, PullListEntry } from './types';
+import { parseEDLWithGemini } from './services/geminiService';
+import { generateCSV, downloadCSV } from './utils/csvHelper';
+import { Clapperboard, Download, Loader2, Sparkles, Settings2, AlertCircle } from 'lucide-react';
+
+const App: React.FC = () => {
+  const [fileContent, setFileContent] = useState<string | null>(null);
+  const [fileName, setFileName] = useState<string | null>(null);
+  const [entries, setEntries] = useState<PullListEntry[]>([]);
+  const [frameRate, setFrameRate] = useState<FrameRate>(FrameRate.FPS_23_98);
+  const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const handleFileLoaded = (content: string, name: string) => {
+    setFileContent(content);
+    setFileName(name);
+    setEntries([]); // Reset previous results
+    setError(null);
+  };
+
+  const handleProcess = async () => {
+    if (!fileContent) return;
+
+    setIsProcessing(true);
+    setError(null);
+    try {
+      const parsedData = await parseEDLWithGemini(fileContent, frameRate);
+      setEntries(parsedData);
+    } catch (err: any) {
+      setError(err.message || "An unexpected error occurred processing the EDL.");
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleExport = () => {
+    if (entries.length === 0) return;
+    const csv = generateCSV(entries);
+    const exportName = fileName ? fileName.replace(/\.[^/.]+$/, "") + "_pull_list.csv" : "pull_list.csv";
+    downloadCSV(csv, exportName);
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-200 selection:bg-blue-500/30 font-sans">
+      
+      {/* Header */}
+      <header className="border-b border-slate-800 bg-slate-900/50 backdrop-blur-sm sticky top-0 z-20">
+        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="bg-blue-600 p-2 rounded-lg shadow-lg shadow-blue-900/20">
+              <Clapperboard size={24} className="text-white" />
+            </div>
+            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-400">
+              EDL Parser Pro
+            </h1>
+          </div>
+          <div className="text-xs font-mono text-slate-500 bg-slate-900 py-1 px-3 rounded-full border border-slate-800">
+            v1.0.0
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-6 py-12 space-y-8">
+        
+        {/* Intro Text */}
+        <div className="max-w-2xl">
+          <h2 className="text-3xl font-semibold text-white mb-3">Convert EDLs to Production Pull Lists</h2>
+          <p className="text-slate-400 text-lg">
+            Upload your CMX3600 EDL, select your timeline frame rate, and generate a clean, formatted CSV pull list ready for the production house.
+          </p>
+        </div>
+
+        {/* Control Panel Grid */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+          
+          {/* Left Column: Input & Settings */}
+          <div className="space-y-6 lg:col-span-1">
+            
+            {/* 1. File Upload */}
+            <div className="space-y-3">
+              <label className="text-sm font-medium text-slate-300 uppercase tracking-wide">
+                1. Upload Source
+              </label>
+              <FileUploader onFileLoaded={handleFileLoaded} fileName={fileName} />
+            </div>
+
+            {/* 2. Frame Rate Settings */}
+            <div className="space-y-3">
+              <div className="flex items-center gap-2 text-sm font-medium text-slate-300 uppercase tracking-wide">
+                <span>2. Timeline Settings</span>
+                <Settings2 size={14} className="text-slate-500" />
+              </div>
+              
+              <div className="bg-slate-900 rounded-lg p-1 border border-slate-800 flex relative">
+                 {/* Sliding background logic could go here, but simple buttons work well for accessibility */}
+                 <button
+                    onClick={() => setFrameRate(FrameRate.FPS_23_98)}
+                    className={`flex-1 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
+                      frameRate === FrameRate.FPS_23_98
+                        ? 'bg-blue-600 text-white shadow-md'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                 >
+                   23.98 fps
+                 </button>
+                 <button
+                    onClick={() => setFrameRate(FrameRate.FPS_29_97)}
+                    className={`flex-1 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
+                      frameRate === FrameRate.FPS_29_97
+                        ? 'bg-blue-600 text-white shadow-md'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                 >
+                   29.97 fps
+                 </button>
+              </div>
+              <p className="text-xs text-slate-500 px-1">
+                Selected: <span className="text-blue-400 font-mono">{frameRate}</span>
+              </p>
+            </div>
+
+            {/* 3. Action Button */}
+            <button
+              onClick={handleProcess}
+              disabled={!fileContent || isProcessing}
+              className={`w-full py-4 rounded-lg font-bold text-lg flex items-center justify-center gap-2 transition-all shadow-lg
+                ${!fileContent || isProcessing 
+                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700' 
+                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-900/30 hover:scale-[1.02] active:scale-[0.98]'
+                }`}
+            >
+              {isProcessing ? (
+                <>
+                  <Loader2 className="animate-spin" />
+                  Processing...
+                </>
+              ) : (
+                <>
+                  <Sparkles size={20} />
+                  Generate Pull List
+                </>
+              )}
+            </button>
+
+            {error && (
+              <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4 flex items-start gap-3 text-red-200 text-sm">
+                <AlertCircle size={18} className="mt-0.5 shrink-0" />
+                <p>{error}</p>
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Output */}
+          <div className="lg:col-span-2 space-y-4">
+             <div className="flex items-center justify-between">
+                <label className="text-sm font-medium text-slate-300 uppercase tracking-wide">
+                  3. Output Preview
+                </label>
+                {entries.length > 0 && (
+                  <button
+                    onClick={handleExport}
+                    className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-md transition-colors shadow-lg shadow-emerald-900/20"
+                  >
+                    <Download size={16} />
+                    Export CSV
+                  </button>
+                )}
+             </div>
+
+             <ResultsTable entries={entries} />
+          </div>
+
+        </div>
+      </main>
+    </div>
+  );
+};
+
+export default App;
