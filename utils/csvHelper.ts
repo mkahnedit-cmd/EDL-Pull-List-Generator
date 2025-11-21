@@ -2,7 +2,7 @@ import { PullListEntry } from '../types';
 
 export const generateCSV = (data: PullListEntry[]): string => {
   // Add Tape Name to headers
-  const headers = ['Tape Name', 'Source TC In', 'Source TC Out', 'A/V', 'Description'];
+  const headers = ['Tape Name', 'Source TC In', 'Source TC Out', 'A/V', 'File Name'];
   
   const rows = data.map(entry => [
     `"${entry.tapeName}"`, // Add tape name column

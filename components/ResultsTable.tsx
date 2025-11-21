@@ -45,7 +45,7 @@ export const ResultsTable: React.FC<ResultsTableProps> = ({ entries, title }) =>
                 <th scope="col" className="px-6 py-4">Source IN</th>
                 <th scope="col" className="px-6 py-4">Source OUT</th>
                 <th scope="col" className="px-6 py-4">Type</th>
-                <th scope="col" className="px-6 py-4 w-1/3">Description / Clip Name</th>
+                <th scope="col" className="px-6 py-4 w-1/3">File Name</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-700">
