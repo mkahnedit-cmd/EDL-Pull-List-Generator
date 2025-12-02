@@ -96,11 +96,8 @@ const App: React.FC = () => {
               <Clapperboard size={24} className="text-white" />
             </div>
             <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-400">
-              EDL Parser Pro
+              Pull List Generator
             </h1>
-          </div>
-          <div className="text-xs font-mono text-slate-500 bg-slate-900 py-1 px-3 rounded-full border border-slate-800">
-            v1.0.0
           </div>
         </div>
       </header>
