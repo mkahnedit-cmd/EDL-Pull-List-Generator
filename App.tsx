@@ -109,11 +109,11 @@ const App: React.FC = () => {
         
         {/* Intro Text */}
         <div className="max-w-2xl">
-          <h2 className="text-3xl font-semibold text-white mb-3">Convert Edit Lists to Production Pull Lists</h2>
+          <h2 className="text-3xl font-semibold text-white mb-3">Convert XML to Production Pull Lists</h2>
           <p className="text-slate-400 text-lg">
             Upload your sequence file, select your timeline frame rate, and generate a clean, formatted pull list in Excel or PDF.
             <br/>
-            <span className="text-sm text-slate-500 mt-2 block">Supports: CMX3600 EDL, FCP7 XML, Premiere Pro XML, CSV, Tab-delimited, and Assemble Lists.</span>
+            <span className="text-sm text-slate-500 mt-2 block">Supports: Final Cut Pro 7 / Premiere Pro XML (.xml)</span>
           </p>
         </div>
 

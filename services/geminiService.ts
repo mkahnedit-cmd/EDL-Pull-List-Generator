@@ -9,45 +9,20 @@ const validateFileStructure = (content: string): void => {
     throw new Error("The uploaded file is empty.");
   }
 
-  // Check for XML
-  if (content.trim().startsWith('<') || content.includes('<?xml')) {
-     return; // Valid XML candidate
+  const trimmed = content.trim();
+
+  // Strict XML check
+  // Look for standard XML indicators or common NLE XML root tags
+  const isXml = trimmed.startsWith('<') || 
+                trimmed.includes('<?xml') || 
+                trimmed.includes('<xmeml') || 
+                trimmed.includes('<sequence') || 
+                trimmed.includes('<finalcutproject>') ||
+                trimmed.includes('<premiereData>');
+
+  if (!isXml) {
+     throw new Error("Invalid format. Only FCP7 / Premiere Pro XML files are supported.");
   }
-
-  // Normalize line endings (handle \r, \r\n, \n) and split robustly
-  // This ensures we don't get single-line files from legacy Mac formats
-  const lines = content.split(/\r\n|\r|\n/).filter(line => line.trim().length > 0);
-
-  if (lines.length === 0) {
-     throw new Error("The file content appears to be empty.");
-  }
-
-  // Check for CMX3600
-  const hasEditLine = lines.some(line => /^\d{3,}\s+/.test(line.trim()));
-  const hasCmxHeader = lines.some(line => /^(TITLE|FCM):/.test(line.trim()));
-  if (hasEditLine || hasCmxHeader) return;
-
-  // Check for CSV/Tabular/Columnar/Assemble Lists
-  // Heuristic: Look for common headers or delimiter patterns with timecodes
-  const commonHeaders = ['tape', 'reel', 'source', 'timecode', 'clip', 'name', 'in', 'out', 'tc', 'cam', 'file', 'description', 'duration', 'assemble list', 'footage'];
-  
-  const hasColumnarHeader = lines.some(line => {
-     const lower = line.toLowerCase();
-     // Check for common delimiters OR just spacing if it looks like a report
-     const hasDelimiters = line.includes('\t') || line.includes(',') || line.includes(';');
-     // Check for at least one header keyword
-     const hasKeyword = commonHeaders.some(h => lower.includes(h));
-     return hasKeyword; // Relaxed check: Removed strict delimiter requirement to support space-separated lists
-  });
-
-  if (hasColumnarHeader) return;
-
-  // Fallback: If it contains valid looking timecodes, we'll let the AI try to parse it
-  // This is crucial for "Assemble Lists" which are just text reports
-  const hasTimecode = lines.some(line => /\d{1,2}:\d{2}:\d{2}[:;]\d{2}/.test(line));
-  if (hasTimecode) return;
-
-  throw new Error("The file format is not recognized. Supported formats: CMX3600 EDL, FCP7/Premiere XML, CSV, Tab-delimited, or Assemble Lists.");
 };
 
 const validateTimecode = (tc: string, frameRate: FrameRate): void => {
@@ -260,7 +235,7 @@ export const parseEDLWithGemini = async (
       throw error;
     }
     
-    console.error("EDL Parsing Error:", error);
+    console.error("XML Parsing Error:", error);
     throw new Error(error.message || "Failed to process file. Please try again.");
   }
 };

@@ -29,6 +29,13 @@ export const FileUploader: React.FC<FileUploaderProps> = ({ onFileLoaded, fileNa
     e.preventDefault();
     const file = e.dataTransfer.files?.[0];
     if (file) {
+      // Basic check for xml extension logic here or just pass it through 
+      // and let the service validation catch it if the extension is wrong, 
+      // but UI feedback is better.
+      if (!file.name.toLowerCase().endsWith('.xml')) {
+        alert("Only .xml files are supported.");
+        return;
+      }
       readFile(file);
     }
   };
@@ -42,7 +49,7 @@ export const FileUploader: React.FC<FileUploaderProps> = ({ onFileLoaded, fileNa
     >
       <input
         type="file"
-        accept=".edl,.txt,.xml,.csv,.tsv"
+        accept=".xml"
         ref={fileInputRef}
         className="hidden"
         onChange={handleFileChange}
@@ -65,9 +72,9 @@ export const FileUploader: React.FC<FileUploaderProps> = ({ onFileLoaded, fileNa
               <Upload size={32} />
             </div>
             <div>
-              <p className="text-lg font-medium text-slate-200">Upload List File</p>
+              <p className="text-lg font-medium text-slate-200">Upload XML File</p>
               <p className="text-sm text-slate-400 mt-1">Drag and drop or click to select</p>
-              <p className="text-xs text-slate-500 mt-2">Supports .edl, .xml, .csv, .tsv, .txt</p>
+              <p className="text-xs text-slate-500 mt-2">Supports .xml (Final Cut Pro 7 / Premiere Pro)</p>
             </div>
           </>
         )}
