@@ -9,7 +9,22 @@ export const generateExcel = (groupedData: Record<string, PullListEntry[]>, file
 
   const sortedKeys = Object.keys(groupedData).sort();
 
+  // Generator items to strictly exclude from the Excel export
+  const EXCLUDED_GENERATORS = new Set([
+      'slug', 
+      'black', 
+      'text', 
+      'generic', 
+      'bars and tone', 
+      'color matte'
+  ]);
+
   sortedKeys.forEach(fileName => {
+    // Skip this list if it matches an excluded generator name
+    if (EXCLUDED_GENERATORS.has(fileName.toLowerCase())) {
+        return;
+    }
+
     // 1. Section Header (File Name)
     ws_data.push([`File Name: ${fileName}`]);
     
@@ -39,8 +54,6 @@ export const generateExcel = (groupedData: Record<string, PullListEntry[]>, file
   ];
   ws['!cols'] = wscols;
 
-  // Bold the "File Name" rows (visually helpful if opened in Excel, though styling support in basic CSV/XLSX is limited without Pro versions of libs, this structure is robust)
-  
   utils.book_append_sheet(wb, ws, "Pull List");
   writeFile(wb, filename);
 };
