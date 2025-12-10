@@ -16,7 +16,6 @@ const mergeTypes = (type1: string, type2: string): string => {
 };
 
 // Consolidate overlapping events on the same tape AND same file
-// Copied and adapted from geminiService to ensure continuity of logic
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
   // 1. Group by File Name (Description) OR Tape Name if Description is missing
   const bySource: Record<string, PullListEntry[]> = {};
@@ -24,11 +23,10 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
   entries.forEach(e => {
     // Determine the Grouping Key
     let rawKey = e.description;
-    const isDescEmpty = !rawKey || rawKey.trim() === "" || rawKey.toLowerCase() === "unknown";
+    const isDescEmpty = !rawKey || rawKey.trim() === "" || rawKey === "UNKNOWN_SOURCE" || rawKey.includes("[NO SOURCE TC]");
 
     if (isDescEmpty) {
-      const isTapeEmpty = !e.tapeName || e.tapeName.trim() === "" || e.tapeName.toLowerCase() === "unknown";
-      // If description is bad, try tape name. If tape name is also bad, mark as UNKNOWN_SOURCE
+      const isTapeEmpty = !e.tapeName || e.tapeName.trim() === "" || e.tapeName === "UNKNOWN_TAPE";
       if (!isTapeEmpty) {
          rawKey = e.tapeName;
       } else {
@@ -105,26 +103,32 @@ export const parseXML = async (content: string, frameRate: FrameRate): Promise<P
       // Find all clipitems
       const clipitems = Array.from(xmlDoc.getElementsByTagName("clipitem"));
       
+      console.log(`Debug: Found ${clipitems.length} clipitems in XML.`);
+
       const rawEntries: PullListEntry[] = [];
 
       for (const clip of clipitems) {
         // 1. Filter out Generators (Slug, Black, Text)
-        // Check 'id' attribute or 'name' tag
         const id = clip.getAttribute("id") || "";
         const nameNode = clip.getElementsByTagName("name")[0];
         const clipName = nameNode ? nameNode.textContent || "" : "";
         
+        const lowerId = id.toLowerCase();
+        const lowerName = clipName.toLowerCase();
+
         const isGenerator = 
-          id.toLowerCase().includes("slug") || 
-          id.toLowerCase().includes("generator") ||
-          clipName.toLowerCase().includes("slug") ||
-          clipName.toLowerCase() === "text" ||
-          clipName.toLowerCase() === "black";
+          lowerId.includes("slug") || 
+          lowerId.includes("generator") ||
+          lowerName.includes("slug") ||
+          lowerName === "text" ||
+          lowerName === "black" ||
+          lowerName === "generic" ||
+          lowerName === "bars and tone" ||
+          lowerName === "color matte";
 
         if (isGenerator) continue;
 
         // 2. Determine Media Type (Video/Audio)
-        // Traverse up to find <video> or <audio> parent
         let type = "V"; // Default
         let parent = clip.parentNode;
         while (parent && parent.nodeName !== "media" && parent.nodeName !== "sequence") {
@@ -139,43 +143,53 @@ export const parseXML = async (content: string, frameRate: FrameRate): Promise<P
            parent = parent.parentNode;
         }
 
-        // 3. Extract File Info
-        const fileNode = clip.getElementsByTagName("file")[0];
+        // 3. Extract File Info - Cascading Lookup
         let fileName = "";
         let tapeName = "";
         let startTC = "";
-        
-        if (fileNode) {
-            // Get File Name
-            const fileNameNode = fileNode.getElementsByTagName("name")[0];
-            fileName = fileNameNode ? fileNameNode.textContent || "" : "";
 
-            // Get Tape Name (Reel)
-            // <file> -> <timecode> -> <reel> -> <name>
-            const timecodeNode = fileNode.getElementsByTagName("timecode")[0];
-            if (timecodeNode) {
-               const reelNode = timecodeNode.getElementsByTagName("reel")[0];
-               if (reelNode) {
-                   const reelNameNode = reelNode.getElementsByTagName("name")[0];
-                   tapeName = reelNameNode ? reelNameNode.textContent || "" : "";
-               }
-               
-               // Get Source Start TC
-               const stringNode = timecodeNode.getElementsByTagName("string")[0];
-               if (stringNode) {
-                 startTC = stringNode.textContent || "";
-               }
-            }
-        } else {
-            // No file node? might be a subclip or just a clip without link.
-            // Try to use clip name as file name
+        // Look for <file> tag
+        const fileNode = clip.getElementsByTagName("file")[0];
+        
+        // Name Strategy
+        if (fileNode) {
+            const fnNode = fileNode.getElementsByTagName("name")[0];
+            if (fnNode) fileName = fnNode.textContent || "";
+        }
+        if (!fileName) {
+            // Fallback to clip name if file name is missing
             fileName = clipName;
         }
-
-        // If still no file name, skip or label unknown
         if (!fileName) fileName = "UNKNOWN_SOURCE";
 
-        // 4. Extract In/Out Offsets
+        // Timecode Strategy
+        let timecodeNode: Element | null = null;
+        
+        // A: <file><timecode> (Standard)
+        if (fileNode) {
+            timecodeNode = fileNode.getElementsByTagName("timecode")[0];
+        }
+
+        // B: <clipitem><timecode> (Fallback if not in file, e.g. Merged Clips / Subclips in Premiere)
+        if (!timecodeNode) {
+             const potentialTCs = clip.getElementsByTagName("timecode");
+             if (potentialTCs.length > 0) {
+                 timecodeNode = potentialTCs[0];
+             }
+        }
+
+        if (timecodeNode) {
+             const stringNode = timecodeNode.getElementsByTagName("string")[0];
+             if (stringNode) startTC = stringNode.textContent || "";
+
+             const reelNode = timecodeNode.getElementsByTagName("reel")[0];
+             if (reelNode) {
+                 const reelNameNode = reelNode.getElementsByTagName("name")[0];
+                 if (reelNameNode) tapeName = reelNameNode.textContent || "";
+             }
+        }
+
+        // 4. In/Out points
         const inNode = clip.getElementsByTagName("in")[0];
         const outNode = clip.getElementsByTagName("out")[0];
         
@@ -183,31 +197,53 @@ export const parseXML = async (content: string, frameRate: FrameRate): Promise<P
         const outOffset = outNode ? parseInt(outNode.textContent || "0", 10) : 0;
 
         // 5. Calculate Source Timecodes
-        // If we have a startTC, calculate. If not, we can't determine source TC.
         if (startTC) {
-          // Detect if source is drop frame? 
-          // Use provided frameRate context for calculation as per existing logic
-          // (assuming timeline and source share framerate characteristics or user selection overrides)
-          const startFrames = timecodeToFrames(startTC, frameRate);
-          const sourceInFrames = startFrames + inOffset;
-          const sourceOutFrames = startFrames + outOffset;
-          
-          const useDrop = isDropFrame(startTC, frameRate);
-          const finalInTC = framesToTimecode(sourceInFrames, frameRate, useDrop);
-          const finalOutTC = framesToTimecode(sourceOutFrames, frameRate, useDrop);
+          try {
+            const startFrames = timecodeToFrames(startTC, frameRate);
+            const sourceInFrames = startFrames + inOffset;
+            const sourceOutFrames = startFrames + outOffset;
+            
+            const useDrop = isDropFrame(startTC, frameRate);
+            const finalInTC = framesToTimecode(sourceInFrames, frameRate, useDrop);
+            const finalOutTC = framesToTimecode(sourceOutFrames, frameRate, useDrop);
 
-          rawEntries.push({
-            tapeName: tapeName,
-            sourceIn: finalInTC,
-            sourceOut: finalOutTC,
-            avType: type,
-            description: fileName
-          });
+            rawEntries.push({
+              tapeName: tapeName || "UNKNOWN_TAPE",
+              sourceIn: finalInTC,
+              sourceOut: finalOutTC,
+              avType: type,
+              description: fileName
+            });
+          } catch (e) {
+             console.warn("Error calculating TC for clip:", fileName);
+          }
+        } else {
+             // Fallback for Missing Source TC - Don't error, just flag it.
+             // Default to 00:00:00:00
+             try {
+                const startFrames = 0;
+                const sourceInFrames = startFrames + inOffset;
+                const sourceOutFrames = startFrames + outOffset;
+                const finalInTC = framesToTimecode(sourceInFrames, frameRate, false);
+                const finalOutTC = framesToTimecode(sourceOutFrames, frameRate, false);
+
+                rawEntries.push({
+                    tapeName: tapeName || "UNKNOWN_TAPE",
+                    sourceIn: finalInTC,
+                    sourceOut: finalOutTC,
+                    avType: type,
+                    description: `${fileName} [NO SOURCE TC]`
+                });
+             } catch (e) {
+                 console.warn("Error calculating fallback TC:", fileName);
+             }
         }
       }
+      
+      console.log(`Debug: Extracted ${rawEntries.length} valid entries.`);
 
       if (rawEntries.length === 0) {
-        throw new Error("No valid clip events found in XML.");
+        throw new Error("No valid clip events found in XML. Ensure your XML contains clips with timecode information.");
       }
 
       // 6. Apply Handles
@@ -229,6 +265,7 @@ export const parseXML = async (content: string, frameRate: FrameRate): Promise<P
       resolve(consolidated);
 
     } catch (err: any) {
+      console.error(err);
       reject(new Error(err.message || "Failed to parse XML."));
     }
   });
