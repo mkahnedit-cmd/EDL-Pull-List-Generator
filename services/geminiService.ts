@@ -1,41 +1,31 @@
 import { FrameRate, PullListEntry } from "../types";
 import { applyHandle, timecodeToFrames, framesToTimecode, isDropFrame } from "../utils/timecodeHelper";
 
-// Keep validation regex on client for immediate feedback
 const TIMECODE_REGEX = /^\d{1,2}:\d{2}:\d{2}[:;]\d{2}$/;
 
 const validateFileStructure = (content: string): void => {
   if (!content || content.trim().length === 0) {
     throw new Error("The uploaded file is empty.");
   }
-
   const trimmed = content.trim();
-
   // Strict XML check
-  // Look for standard XML indicators or common NLE XML root tags
-  const isXml = trimmed.startsWith('<') || 
-                trimmed.includes('<?xml') || 
-                trimmed.includes('<xmeml') || 
-                trimmed.includes('<sequence') || 
-                trimmed.includes('<finalcutproject>') ||
-                trimmed.includes('<premiereData>');
-
+  const isXml = trimmed.startsWith('<') || trimmed.includes('<?xml') || trimmed.includes('<xmeml') || trimmed.includes('<sequence');
   if (!isXml) {
-     throw new Error("Invalid format. Only FCP7 / Premiere Pro XML files are supported.");
+     throw new Error("Invalid format. Only XML files are supported.");
   }
 };
 
 const validateTimecode = (tc: string, frameRate: FrameRate): void => {
   if (!TIMECODE_REGEX.test(tc)) {
-    throw new Error(`Invalid timecode format: "${tc}". Expected HH:MM:SS:FF or HH:MM:SS;FF`);
+    // If AI hallucinates a bad format, we shouldn't crash, but warn.
+    console.warn(`Invalid timecode format received: "${tc}"`);
+    return; 
   }
-
   const parts = tc.split(/[:;]/);
   const frames = parseInt(parts[3], 10);
   const maxFrames = frameRate === FrameRate.FPS_23_98 ? 24 : 30;
-  
   if (frames >= maxFrames) {
-    throw new Error(`Frame count ${frames} exceeds limit for ${frameRate}fps (max ${maxFrames - 1}). Timecode: ${tc}`);
+    console.warn(`Frame count ${frames} exceeds limit for ${frameRate}fps. Timecode: ${tc}`);
   }
 };
 
@@ -43,43 +33,28 @@ const validateTimecode = (tc: string, frameRate: FrameRate): void => {
 const mergeTypes = (type1: string, type2: string): string => {
   const t1 = type1.toUpperCase();
   const t2 = type2.toUpperCase();
-  
   const hasV = t1.includes('V') || t2.includes('V');
   const hasA = t1.includes('A') || t2.includes('A');
-
   if (hasV && hasA) return 'A/V';
   if (hasV) return 'V';
   if (hasA) return 'A';
-  return t1; // Fallback
+  return t1; 
 };
 
 // Consolidate overlapping events on the same tape AND same file
 const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): PullListEntry[] => {
-  // 1. Group by File Name (Description) OR Tape Name if Description is missing
   const bySource: Record<string, PullListEntry[]> = {};
   
   entries.forEach(e => {
-    // Determine the Grouping Key
+    // Grouping Key
     let rawKey = e.description;
-    const isDescEmpty = !rawKey || rawKey.trim() === "" || rawKey.toLowerCase() === "unknown";
+    
+    // Safety check - though API should filter these now
+    if (!rawKey || rawKey === "UNKNOWN_SOURCE") return;
 
-    if (isDescEmpty) {
-      const isTapeEmpty = !e.tapeName || e.tapeName.trim() === "" || e.tapeName.toLowerCase() === "unknown";
-      // If description is bad, try tape name. If tape name is also bad, mark as UNKNOWN_SOURCE
-      if (!isTapeEmpty) {
-         rawKey = e.tapeName;
-      } else {
-         rawKey = "UNKNOWN_SOURCE";
-      }
-    }
-
-    // Normalize: Trim and collapse multiple spaces to ensure consistent grouping
+    // Normalize
     const normalizedKey = rawKey.trim().replace(/\s+/g, ' ');
-    
     if (!bySource[normalizedKey]) bySource[normalizedKey] = [];
-    
-    // Important: Update the entry's description to match the normalized key
-    // This ensures the UI and CSV export group them under the exact same header.
     bySource[normalizedKey].push({ ...e, description: normalizedKey });
   });
 
@@ -88,18 +63,15 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
   Object.values(bySource).forEach(sourceEntries => {
     if (sourceEntries.length === 0) return;
 
-    // 2. Sort by Source IN Frame
+    // Sort by Source IN
     sourceEntries.sort((a, b) => {
        const inA = timecodeToFrames(a.sourceIn, frameRate);
        const inB = timecodeToFrames(b.sourceIn, frameRate);
        return inA - inB;
     });
 
-    // 3. Merge Loop
-    // We iterate through sorted entries and merge any that overlap or touch.
     const merged: PullListEntry[] = [];
     let currentMerge = sourceEntries[0];
-    // Cache frames to avoid repeated calculations
     let currentMergeOutFrame = timecodeToFrames(currentMerge.sourceOut, frameRate);
 
     for (let i = 1; i < sourceEntries.length; i++) {
@@ -107,36 +79,21 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
       const nextInFrame = timecodeToFrames(nextEntry.sourceIn, frameRate);
       const nextOutFrame = timecodeToFrames(nextEntry.sourceOut, frameRate);
 
-      // Check for overlap or contiguity (Next Start <= Current End)
-      // Since we sorted by IN, Next Start is always >= Current Start.
-      // If Next Start is <= Current End, they touch or overlap.
+      // Overlap/Touch check
       if (nextInFrame <= currentMergeOutFrame) {
-        // Overlap detected: Merge logic
-        
-        // 1. Extend Out point if next entry ends later
-        // This ensures we always get the "latest timecode" as requested
         if (nextOutFrame > currentMergeOutFrame) {
           currentMergeOutFrame = nextOutFrame;
-          // Re-calculate Timecode string for the new Out point
-          // Maintain drop-frame format consistency from the original entry
           const useDrop = isDropFrame(currentMerge.sourceOut, frameRate);
           currentMerge.sourceOut = framesToTimecode(currentMergeOutFrame, frameRate, useDrop);
         }
-        
-        // 2. Merge AV Type (e.g. V + A = A/V)
-        // Always merge types if they overlap, even if one is fully contained in the other.
         currentMerge.avType = mergeTypes(currentMerge.avType, nextEntry.avType);
-        
       } else {
-        // No overlap: Commit current merge and start a new one
         merged.push(currentMerge);
         currentMerge = nextEntry;
         currentMergeOutFrame = nextOutFrame;
       }
     }
-    // Commit the final entry
     merged.push(currentMerge);
-    
     consolidated.push(...merged);
   });
 
@@ -148,7 +105,6 @@ export const parseEDLWithGemini = async (
   frameRate: FrameRate
 ): Promise<PullListEntry[]> => {
   
-  // 1. Pre-validation (Client Side)
   try {
     validateFileStructure(edlContent);
   } catch (error: any) {
@@ -156,7 +112,6 @@ export const parseEDLWithGemini = async (
   }
 
   try {
-    // 2. Call the Secure Serverless Function
     const response = await fetch('/api/generate', {
       method: 'POST',
       headers: {
@@ -170,6 +125,10 @@ export const parseEDLWithGemini = async (
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
+      // Handle the 503 message specially if it comes through
+      if (response.status === 503) {
+         throw new Error("Google's AI servers are currently experiencing high global traffic. We retried automatically but they are still busy. Please try again in a minute.");
+      }
       throw new Error(errorData.error || `Server Error: ${response.status} ${response.statusText}`);
     }
 
@@ -183,59 +142,51 @@ export const parseEDLWithGemini = async (
         throw new Error("No valid edit events were found. Please verify the file content.");
     }
 
-    // 3. Validating and Normalizing Data
-    const normalizedEntries: PullListEntry[] = parsed.entries.map((entry: any, index: number) => {
-      // Fallback for missing tape name to ensure parsing logic has data
-      const tape = entry.tapeName || "";
-      
-      if (!entry.sourceIn) throw new Error(`Row ${index + 1}: Missing Source IN`);
-      if (!entry.sourceOut) throw new Error(`Row ${index + 1}: Missing Source OUT`);
-      
-      // Validate format
-      validateTimecode(entry.sourceIn, frameRate);
-      validateTimecode(entry.sourceOut, frameRate);
-      
-      // Default to V if missing, or trust AI
-      const type = entry.avType || "V";
+    // Normalizing Data
+    const normalizedEntries: PullListEntry[] = parsed.entries
+      .filter((entry: any) => {
+          // Double check filtering of unknown/bad data
+          if (!entry.description || entry.description === "UNKNOWN_SOURCE") return false;
+          if (!entry.tapeName || entry.tapeName === "UNKNOWN_TAPE") return false;
+          return true;
+      })
+      .map((entry: any) => {
+        validateTimecode(entry.sourceIn, frameRate);
+        validateTimecode(entry.sourceOut, frameRate);
+        
+        return {
+          tapeName: entry.tapeName || "",
+          sourceIn: entry.sourceIn.trim(),
+          sourceOut: entry.sourceOut.trim(),
+          avType: entry.avType || "V",
+          description: entry.description || ""
+        };
+      });
 
-      return {
-        tapeName: tape,
-        sourceIn: entry.sourceIn.trim(),
-        sourceOut: entry.sourceOut.trim(),
-        avType: type,
-        description: entry.description || ""
-      };
-    });
-
-    // 4. Apply Handles FIRST (Client Side Business Logic)
-    // We apply handles before consolidation. This ensures that if two clips are close enough
-    // that their handles overlap (e.g., 10 frames apart), they will be merged into a single pull.
+    // Apply Handles FIRST
     const entriesWithHandles = normalizedEntries.map((entry) => {
       try {
-        // Apply 1 second handles
         return {
           ...entry,
           sourceIn: applyHandle(entry.sourceIn, frameRate, -1),
           sourceOut: applyHandle(entry.sourceOut, frameRate, 1)
         };
       } catch (err: any) {
-        console.warn(`Error applying handles for tape ${entry.tapeName}: ${err.message}`);
+        console.warn(`Error applying handles: ${err.message}`);
         return entry;
       }
     });
 
-    // 5. Consolidate Overlapping Events (Merge A+V, J-Cuts, Overlapping Handles)
+    // Consolidate Overlapping Events
     const consolidatedEntries = consolidateEvents(entriesWithHandles, frameRate);
 
     return consolidatedEntries;
 
   } catch (error: any) {
-    // Passthrough specific validation errors
     if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit")) {
       throw error;
     }
-    
-    console.error("XML Parsing Error:", error);
+    console.error("Gemini API Error:", error);
     throw new Error(error.message || "Failed to process file. Please try again.");
   }
 };

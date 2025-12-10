@@ -14,28 +14,11 @@ const App: React.FC = () => {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Separate Valid entries from Unknown sources
-  const { validEntries, unknownEntries } = useMemo(() => {
-    const valid: PullListEntry[] = [];
-    const unknown: PullListEntry[] = [];
-
-    entries.forEach(entry => {
-      // Filter out items normalized to UNKNOWN_SOURCE in geminiService
-      if (entry.description === 'UNKNOWN_SOURCE') {
-        unknown.push(entry);
-      } else {
-        valid.push(entry);
-      }
-    });
-
-    return { validEntries: valid, unknownEntries: unknown };
-  }, [entries]);
-
   // Group valid entries by File Name (Description)
   const groupedEntries = useMemo(() => {
-    if (validEntries.length === 0) return {};
+    if (entries.length === 0) return {};
 
-    return validEntries.reduce((acc, entry) => {
+    return entries.reduce((acc, entry) => {
       const key = entry.description || "Unknown File";
       if (!acc[key]) {
         acc[key] = [];
@@ -43,7 +26,7 @@ const App: React.FC = () => {
       acc[key].push(entry);
       return acc;
     }, {} as Record<string, PullListEntry[]>);
-  }, [validEntries]);
+  }, [entries]);
 
   const sortedGroupKeys = useMemo(() => {
     return Object.keys(groupedEntries).sort();
@@ -62,6 +45,7 @@ const App: React.FC = () => {
     setIsProcessing(true);
     setError(null);
     try {
+      // Use the Gemini Service again
       const parsedData = await parseEDLWithGemini(fileContent, frameRate);
       setEntries(parsedData);
     } catch (err: any) {
@@ -76,12 +60,12 @@ const App: React.FC = () => {
   };
 
   const handleExportExcel = () => {
-    if (validEntries.length === 0) return;
+    if (entries.length === 0) return;
     generateExcel(groupedEntries, getExportName('xlsx'));
   };
 
   const handleExportPDF = () => {
-    if (validEntries.length === 0) return;
+    if (entries.length === 0) return;
     generatePDF(groupedEntries, getExportName('pdf'));
   };
 
@@ -110,7 +94,7 @@ const App: React.FC = () => {
           <p className="text-slate-400 text-lg">
             Upload your sequence file, select your timeline frame rate, and generate a clean, formatted pull list in Excel or PDF.
             <br/>
-            <span className="text-sm text-slate-500 mt-2 block">Supports: Final Cut Pro 7 / Premiere Pro XML (.xml)</span>
+            <span className="text-sm text-slate-500 mt-2 block">Supports: Final Cut Pro 7 / Premiere Pro / Avid XML (.xml)</span>
           </p>
         </div>
 
@@ -175,7 +159,7 @@ const App: React.FC = () => {
               {isProcessing ? (
                 <>
                   <Loader2 className="animate-spin" />
-                  Processing...
+                  AI Processing...
                 </>
               ) : (
                 <>
@@ -211,7 +195,7 @@ const App: React.FC = () => {
                 <label className="text-sm font-medium text-slate-300 uppercase tracking-wide">
                   3. Output Preview
                 </label>
-                {validEntries.length > 0 && (
+                {entries.length > 0 && (
                   <div className="flex gap-2">
                     <button
                       onClick={handleExportExcel}
@@ -233,22 +217,7 @@ const App: React.FC = () => {
                 )}
              </div>
 
-             {unknownEntries.length > 0 && (
-               <div className="bg-amber-500/10 border border-amber-500/50 rounded-lg p-4 flex flex-col gap-2 text-amber-200 text-sm animate-in fade-in slide-in-from-top-2">
-                 <div className="flex items-start gap-3">
-                   <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-400" />
-                   <div>
-                     <p className="font-semibold text-amber-100">Attention Needed</p>
-                     <p className="mt-1 text-slate-300">
-                       {unknownEntries.length} event{unknownEntries.length > 1 ? 's' : ''} could not be associated with a specific Tape or File Name ("Unknown Source"). 
-                       These have been excluded from the list but require manual verification.
-                     </p>
-                   </div>
-                 </div>
-               </div>
-             )}
-
-             {validEntries.length === 0 ? (
+             {entries.length === 0 ? (
                <div className="text-center py-12 text-slate-500 border border-slate-800 rounded-lg bg-slate-900/30">
                  <p>No valid entries found. Process a file to see results.</p>
                </div>

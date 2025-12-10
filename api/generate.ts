@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type } from "@google/genai";
 
 const SYSTEM_INSTRUCTION = `
-You are an expert Video Post-Production Assistant specialized in parsing Final Cut Pro 7 XML (xmeml) and Adobe Premiere Pro XML files.
+You are an expert Video Post-Production Assistant specialized in parsing Final Cut Pro 7 XML (xmeml), Adobe Premiere Pro XML, and Avid XML files.
 
 Your task is to extract specific data points to create a "Pull List" for a production house.
 You must accurately identify the following for each event:
@@ -11,30 +11,34 @@ You must accurately identify the following for each event:
 4. Channels (Audio/Video/Both). Map to "V", "A", or "A/V".
 5. Description / File Name.
 
-Instructions for XML Parsing:
-- Iterate through <clipitem> elements inside <track> elements (typically inside <sequence> or <media>).
-- Tape Name: Look for <reel><name>. If missing, check <file><name> or the clip's <name> if it represents a file.
-- Source In/Out: 
-  - Use <in> and <out> tags representing the source media time (relative to the clip's start).
-  - If tags are frame counts (standard in xmeml), use the provided Frame Rate Context to convert them to HH:MM:SS:FF.
-  - Look for <timecode> tags inside the <file> or <media> node to determine the start time of the source file, then add the <in> and <out> offsets.
+Parsing Rules:
+- **TAPE NAME**: Look for <reel><name>. If missing, check <file><name> or the clip's <name>.
+- **TIMECODES**: 
+  - Locate the source file's start timecode (often in <file><timecode><string> or <timecode><string>).
+  - Add the <in> and <out> frame offsets to this start time to get the actual Source In and Source Out.
+  - If no source timecode is found, check if the XML format uses direct Source Start/End tags (common in Avid lists).
   - Ensure output is HH:MM:SS:FF.
-- Type: Determine based on the <media> parent tag (video/audio) or <track> type.
-- Description: Use <name> of the clipitem or <file><name>. Prefer <file><name> as it usually represents the specific asset on disk.
+- **TYPE**: Determine if it is Audio, Video, or Both based on track names or parent tags.
+- **DESCRIPTION**: Prefer <file><name>. If missing, use the <clipitem><name>. Remove file extensions like .mov, .mxf, .wav if possible for cleaner grouping.
 
-General Rules:
-- Do not invent timecodes.
-- Ensure all timecodes follow the format HH:MM:SS:FF or HH:MM:SS;FF.
-- Consistent Tape Names: Ensure the Tape Name is extracted exactly as it appears.
-- Ignore generator items (slug, black, text) unless they refer to source media files.
+CRITICAL FILTERING:
+- **IGNORE** any event that does not have a valid Tape Name OR a valid File Name. 
+- **IGNORE** generators (Slug, Black, Text, Generic, Bars and Tone, Color Matte).
+- **DO NOT** output items named "UNKNOWN_SOURCE" or "UNKNOWN_TAPE". If you cannot find the name, skip the item.
+
+Output Format:
+Return a JSON object with a single property "entries" containing an array of objects.
 `;
+
+// Helper for exponential backoff
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
-  // Securely access the key from the server environment
+  // Securely access the key
   const apiKey = process.env.API_KEY || process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
@@ -54,53 +58,85 @@ export default async function handler(req: any, res: any) {
     const prompt = `
     Frame Rate Context: ${frameRate} fps.
     
-    Parse the following XML content and extract the edit events.
-    Return a clean list of events containing Tape Name, Source In, Source Out, Type, and Description.
-    
-    Prioritize "File Name" or "Clip Name" for the description field.
+    Parse the following XML content and extract the edit events into a Pull List.
+    STRICTLY FOLLOW THE SYSTEM INSTRUCTIONS.
     
     FILE CONTENT:
     ${edlContent}
   `;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: prompt,
-      config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            entries: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  tapeName: { type: Type.STRING, description: "The Reel ID or Tape Name" },
-                  sourceIn: { type: Type.STRING, description: "The source IN timecode (HH:MM:SS:FF)" },
-                  sourceOut: { type: Type.STRING, description: "The source OUT timecode (HH:MM:SS:FF)" },
-                  avType: { type: Type.STRING, description: "V, A, or A/V" },
-                  description: { type: Type.STRING, description: "File Name or Clip Name" }
-                },
-                required: ["tapeName", "sourceIn", "sourceOut", "avType", "description"]
+    // Retry Logic for 503 Overloaded errors
+    let lastError;
+    const MAX_RETRIES = 5;
+    const BASE_DELAY = 2000; // 2 seconds
+
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      try {
+        const response = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: prompt,
+          config: {
+            systemInstruction: SYSTEM_INSTRUCTION,
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                entries: {
+                  type: Type.ARRAY,
+                  items: {
+                    type: Type.OBJECT,
+                    properties: {
+                      tapeName: { type: Type.STRING, description: "The Reel ID or Tape Name" },
+                      sourceIn: { type: Type.STRING, description: "The source IN timecode (HH:MM:SS:FF)" },
+                      sourceOut: { type: Type.STRING, description: "The source OUT timecode (HH:MM:SS:FF)" },
+                      avType: { type: Type.STRING, description: "V, A, or A/V" },
+                      description: { type: Type.STRING, description: "File Name or Clip Name (Cleaned)" }
+                    },
+                    required: ["tapeName", "sourceIn", "sourceOut", "avType", "description"]
+                  }
+                }
               }
             }
           }
-        }
-      }
-    });
+        });
 
-    const jsonText = response.text;
-    if (!jsonText) {
-      return res.status(500).json({ error: "The AI service returned an empty response." });
+        const jsonText = response.text;
+        if (!jsonText) {
+          throw new Error("Empty response from AI");
+        }
+
+        const parsed = JSON.parse(jsonText);
+        return res.status(200).json(parsed);
+
+      } catch (error: any) {
+        lastError = error;
+        // Check if it's a 503 or 429 (Too Many Requests)
+        const isOverloaded = error.message?.includes('503') || error.message?.includes('429') || error.status === 503;
+        
+        if (isOverloaded && attempt < MAX_RETRIES - 1) {
+          const delay = BASE_DELAY * Math.pow(2, attempt);
+          console.warn(`Model overloaded. Retrying in ${delay}ms... (Attempt ${attempt + 1}/${MAX_RETRIES})`);
+          await wait(delay);
+          continue;
+        }
+        
+        // If it's not a recoverable error, break loop
+        if (!isOverloaded) break;
+      }
     }
 
-    const parsed = JSON.parse(jsonText);
-    return res.status(200).json(parsed);
+    // If we get here, all retries failed
+    console.error("API Route Failed after retries:", lastError);
+    const isOverloaded = lastError?.message?.includes('503') || lastError?.status === 503;
+    const status = isOverloaded ? 503 : 500;
+    const message = isOverloaded 
+      ? "The AI model is currently overloaded. Please try again in a moment." 
+      : (lastError.message || "Internal Server Error");
+
+    return res.status(status).json({ error: message });
 
   } catch (error: any) {
-    console.error("API Route Error:", error);
+    console.error("API Route Fatal Error:", error);
     return res.status(500).json({ error: error.message || "Internal Server Error" });
   }
 }
