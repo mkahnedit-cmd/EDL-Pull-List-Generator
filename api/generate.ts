@@ -95,7 +95,7 @@ export default async function handler(req: any, res: any) {
 
     let response;
     let lastError;
-    const MAX_RETRIES = 3;
+    const MAX_RETRIES = 5;
 
     // Retry Loop for 503/Overloaded errors
     for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -110,8 +110,8 @@ export default async function handler(req: any, res: any) {
                              (error.message && error.message.toLowerCase().includes('overloaded'));
 
         if (isOverloaded && attempt < MAX_RETRIES) {
-          // Exponential backoff: 1000ms, 2000ms, 4000ms
-          const waitTime = 1000 * Math.pow(2, attempt - 1);
+          // Exponential backoff: 2000ms start (2s, 4s, 8s, 16s...)
+          const waitTime = 2000 * Math.pow(2, attempt - 1);
           console.warn(`Gemini Model Overloaded (Attempt ${attempt}). Retrying in ${waitTime}ms...`);
           await delay(waitTime);
           continue;

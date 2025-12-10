@@ -174,7 +174,7 @@ export const parseEDLWithGemini = async (
       
       // Check for specific Overloaded/503 errors and make them user friendly
       if (errorMessage.toLowerCase().includes('overloaded') || response.status === 503) {
-         throw new Error("The AI model is currently overloaded due to high traffic. Please wait a moment and try again.");
+         throw new Error("Google's AI servers are currently experiencing high global traffic. We are retrying your request automatically, but if this persists, please try again in a minute.");
       }
 
       throw new Error(errorMessage || `Server Error: ${response.status}`);
@@ -238,7 +238,7 @@ export const parseEDLWithGemini = async (
 
   } catch (error: any) {
     // Passthrough specific validation errors
-    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit") || error.message.includes("overloaded")) {
+    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit") || error.message.includes("Google's AI")) {
       throw error;
     }
     
