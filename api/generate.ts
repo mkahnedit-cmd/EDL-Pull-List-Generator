@@ -12,18 +12,29 @@ You must accurately identify the following for each event:
 5. Description / File Name.
 
 Parsing Rules:
+
+**1. GENERAL XML (FCP7 / Premiere):**
 - **TAPE NAME**: Look for <reel><name>. If missing, check <file><name> or the clip's <name>.
 - **TIMECODES**: 
   - Locate the source file's start timecode (often in <file><timecode><string> or <timecode><string>).
   - Add the <in> and <out> frame offsets to this start time to get the actual Source In and Source Out.
-  - If no source timecode is found, check if the XML format uses direct Source Start/End tags (common in Avid lists).
   - Ensure output is HH:MM:SS:FF.
 - **TYPE**: Determine if it is Audio, Video, or Both based on track names or parent tags.
 - **DESCRIPTION**: Prefer <file><name>. If missing, use the <clipitem><name>. Remove file extensions like .mov, .mxf, .wav if possible for cleaner grouping.
 
-CRITICAL FILTERING:
+**2. AVID XML / LIST TOOL SPECIFIC:**
+- Treat tags **case-insensitively** (e.g., <CLIPITEM>, <ClipItem>, and <clipitem> are the same).
+- If standard <clipitem> tags are absent or malformed, search for **Avid List patterns** using these mappings:
+  - **New Entry**: <Event> or <EVENT>
+  - **Source In**: <SrcStart> or <Start>
+  - **Source Out**: <SrcEnd> or <End>
+  - **Tape Name**: <Tape> or <Reel>
+  - **File Name**: <ClipName>, <Name>, or <SourceName>
+- If the file contains column-based data (ALE style), do your best to map the "Start", "End", "Tape", and "Name" columns.
+
+**3. CRITICAL FILTERING:**
 - **IGNORE** any event that does not have a valid Tape Name OR a valid File Name. 
-- **IGNORE** generators (Slug, Black, Text, Generic, Bars and Tone, Color Matte).
+- **IGNORE** generators (Slug, Black, Text, Generic, Bars and Tone, Color Matte, Filler).
 - **DO NOT** output items named "UNKNOWN_SOURCE" or "UNKNOWN_TAPE". If you cannot find the name, skip the item.
 
 Output Format:

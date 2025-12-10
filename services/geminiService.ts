@@ -60,6 +60,11 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
 
   const consolidated: PullListEntry[] = [];
 
+  // Define Gap Threshold (5 Seconds)
+  const GAP_THRESHOLD_SECONDS = 5;
+  const fps = frameRate === FrameRate.FPS_23_98 ? 24 : 30;
+  const gapThresholdFrames = GAP_THRESHOLD_SECONDS * fps;
+
   Object.values(bySource).forEach(sourceEntries => {
     if (sourceEntries.length === 0) return;
 
@@ -79,8 +84,10 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
       const nextInFrame = timecodeToFrames(nextEntry.sourceIn, frameRate);
       const nextOutFrame = timecodeToFrames(nextEntry.sourceOut, frameRate);
 
-      // Overlap/Touch check
-      if (nextInFrame <= currentMergeOutFrame) {
+      // Check for overlap OR if the gap is small enough to bridge (<= 5 seconds)
+      // If the next clip starts before [Current End + 5 seconds], we merge/bridge them.
+      if (nextInFrame <= currentMergeOutFrame + gapThresholdFrames) {
+        // Extend the OUT point if the next clip ends later than the current (or extended) end
         if (nextOutFrame > currentMergeOutFrame) {
           currentMergeOutFrame = nextOutFrame;
           const useDrop = isDropFrame(currentMerge.sourceOut, frameRate);
@@ -177,7 +184,7 @@ export const parseEDLWithGemini = async (
       }
     });
 
-    // Consolidate Overlapping Events
+    // Consolidate Overlapping Events (and bridge 5s gaps)
     const consolidatedEntries = consolidateEvents(entriesWithHandles, frameRate);
 
     return consolidatedEntries;
