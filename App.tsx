@@ -2,9 +2,9 @@ import React, { useState, useMemo } from 'react';
 import { FileUploader } from './components/FileUploader';
 import { ResultsTable } from './components/ResultsTable';
 import { FrameRate, PullListEntry } from './types';
-import { parseEDLWithGemini } from './services/geminiService';
+import { parseXML } from './services/xmlParser';
 import { generateExcel, generatePDF } from './utils/exportHelper';
-import { Clapperboard, Loader2, Sparkles, Settings2, AlertCircle, AlertTriangle, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
+import { Clapperboard, Loader2, Sparkles, Settings2, AlertCircle, AlertTriangle, FileSpreadsheet, FileText } from 'lucide-react';
 
 const App: React.FC = () => {
   const [fileContent, setFileContent] = useState<string | null>(null);
@@ -20,7 +20,6 @@ const App: React.FC = () => {
     const unknown: PullListEntry[] = [];
 
     entries.forEach(entry => {
-      // Filter out items normalized to UNKNOWN_SOURCE in geminiService
       if (entry.description === 'UNKNOWN_SOURCE') {
         unknown.push(entry);
       } else {
@@ -61,14 +60,18 @@ const App: React.FC = () => {
 
     setIsProcessing(true);
     setError(null);
-    try {
-      const parsedData = await parseEDLWithGemini(fileContent, frameRate);
-      setEntries(parsedData);
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred processing the list.");
-    } finally {
-      setIsProcessing(false);
-    }
+    
+    // Slight delay to allow UI to show processing state for better UX
+    setTimeout(async () => {
+      try {
+        const parsedData = await parseXML(fileContent, frameRate);
+        setEntries(parsedData);
+      } catch (err: any) {
+        setError(err.message || "An unexpected error occurred processing the list.");
+      } finally {
+        setIsProcessing(false);
+      }
+    }, 100);
   };
 
   const getExportName = (ext: string) => {
@@ -191,16 +194,6 @@ const App: React.FC = () => {
                   <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-400" />
                   <p className="leading-snug">{error}</p>
                 </div>
-                {error.toLowerCase().includes('api key') && (
-                  <a 
-                    href="https://aistudio.google.com/app/apikey"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ml-8 flex items-center gap-1 text-blue-400 hover:text-blue-300 underline underline-offset-2 text-xs font-medium w-fit transition-colors"
-                  >
-                    Get a free API Key <ExternalLink size={10} />
-                  </a>
-                )}
               </div>
             )}
           </div>
