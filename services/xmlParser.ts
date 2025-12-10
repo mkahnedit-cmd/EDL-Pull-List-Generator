@@ -7,7 +7,6 @@ import { applyHandle, timecodeToFrames, framesToTimecode, isDropFrame } from "..
 const getNodesCI = (parent: Document | Element, tagName: string): Element[] => {
   const result: Element[] = [];
   const lowerTagName = tagName.toLowerCase();
-  // Use Walk or simple iteration if possible, but getElementsByTagName("*") is easiest for broad compatibility
   const all = parent.getElementsByTagName("*");
   for (let i = 0; i < all.length; i++) {
     if (all[i].nodeName.toLowerCase() === lowerTagName) {
@@ -29,6 +28,13 @@ const getNodeTextCI = (parent: Element, tagName: string): string => {
   return node ? (node.textContent || "").trim() : "";
 };
 
+// Remove file extensions to allow Audio/Video of same shot to merge
+const cleanFileName = (name: string): string => {
+  if (!name) return "";
+  // Strip common video/audio extensions (case insensitive)
+  return name.replace(/\.(mov|mxf|mp4|wav|aif|mp3|r3d|avi|mpg|mts)$/i, "").trim();
+};
+
 // Helper to merge AV types (e.g., V + A = A/V)
 const mergeTypes = (type1: string, type2: string): string => {
   const t1 = type1.toUpperCase();
@@ -48,8 +54,8 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
   const bySource: Record<string, PullListEntry[]> = {};
   
   entries.forEach(e => {
-    let rawKey = e.description;
-    const isDescEmpty = !rawKey || rawKey.trim() === "" || rawKey === "UNKNOWN_SOURCE" || rawKey.includes("[NO SOURCE TC]");
+    let rawKey = cleanFileName(e.description);
+    const isDescEmpty = !rawKey || rawKey === "" || rawKey === "UNKNOWN_SOURCE" || rawKey.includes("[NO SOURCE TC]");
 
     if (isDescEmpty) {
       const isTapeEmpty = !e.tapeName || e.tapeName.trim() === "" || e.tapeName === "UNKNOWN_TAPE";
@@ -60,8 +66,11 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
       }
     }
 
+    // Normalize spaces
     const normalizedKey = rawKey.trim().replace(/\s+/g, ' ');
     if (!bySource[normalizedKey]) bySource[normalizedKey] = [];
+    
+    // Store with normalized key as description
     bySource[normalizedKey].push({ ...e, description: normalizedKey });
   });
 
@@ -85,6 +94,7 @@ const consolidateEvents = (entries: PullListEntry[], frameRate: FrameRate): Pull
       const nextInFrame = timecodeToFrames(nextEntry.sourceIn, frameRate);
       const nextOutFrame = timecodeToFrames(nextEntry.sourceOut, frameRate);
 
+      // Merge if overlapping or touching
       if (nextInFrame <= currentMergeOutFrame) {
         if (nextOutFrame > currentMergeOutFrame) {
           currentMergeOutFrame = nextOutFrame;
@@ -132,17 +142,26 @@ const parseFCPXML = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] =>
 
     if (isGenerator) continue;
 
-    // Determine Type
-    let type = "V";
-    let parent = clip.parentNode;
-    let depth = 0;
-    while (parent && depth < 5) {
-       const nodeName = parent.nodeName.toLowerCase();
-       if (nodeName === "audio") { type = "A"; break; }
-       if (nodeName === "video") { type = "V"; break; }
-       if (nodeName === "media" || nodeName === "sequence") break;
-       parent = parent.parentNode;
-       depth++;
+    // Determine Type (Robust)
+    let type = "V"; // Default
+    
+    // Check local media type first
+    const mediaNode = getFirstNodeCI(clip, "media");
+    if (mediaNode) {
+       if (getFirstNodeCI(mediaNode, "audio")) type = "A";
+       else if (getFirstNodeCI(mediaNode, "video")) type = "V";
+    } else {
+      // Traverse up to find track type
+      let parent = clip.parentNode;
+      let depth = 0;
+      while (parent && depth < 6) {
+         const nodeName = parent.nodeName.toLowerCase();
+         if (nodeName === "audio") { type = "A"; break; }
+         if (nodeName === "video") { type = "V"; break; }
+         if (nodeName === "media" || nodeName === "sequence") break;
+         parent = parent.parentNode;
+         depth++;
+      }
     }
 
     // Extraction
@@ -164,7 +183,6 @@ const parseFCPXML = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] =>
     }
 
     if (!startTC) {
-         // Direct child TC check (Premiere Subclips/Avid FCP export)
          const directTCs = getNodesCI(clip, "timecode");
          for (const dtc of directTCs) {
              const s = getNodeTextCI(dtc, "string");
@@ -191,8 +209,12 @@ const parseFCPXML = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] =>
     let finalInTC = "00:00:00:00";
     let finalOutTC = "00:00:00:00";
     let descSuffix = "";
+    let isValidTC = false;
 
-    if (startTC) {
+    // Validate extracted TC structure before trying math
+    const tcRegex = /^(\d{1,2})[:;](\d{2})[:;](\d{2})[:;](\d{2,3})$/;
+    
+    if (startTC && tcRegex.test(startTC)) {
         try {
             const startFrames = timecodeToFrames(startTC, frameRate);
             const sourceInFrames = startFrames + safeIn;
@@ -200,15 +222,22 @@ const parseFCPXML = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] =>
             const useDrop = isDropFrame(startTC, frameRate);
             finalInTC = framesToTimecode(sourceInFrames, frameRate, useDrop);
             finalOutTC = framesToTimecode(sourceOutFrames, frameRate, useDrop);
+            isValidTC = true;
         } catch (e) {
             descSuffix = " [TC ERROR]";
         }
-    } else {
-        // Fallback
+    }
+    
+    if (!isValidTC) {
+        // Fallback: Assume start is 00:00:00:00 and just use In/Out points
         const defaultStart = 0; 
         finalInTC = framesToTimecode(defaultStart + safeIn, frameRate, false);
         finalOutTC = framesToTimecode(defaultStart + safeOut, frameRate, false);
-        descSuffix = " [NO SOURCE TC]";
+        if (!startTC) {
+           descSuffix = " [NO SOURCE TC]";
+        } else {
+           descSuffix = " [INVALID TC]";
+        }
     }
 
     rawEntries.push({
@@ -216,7 +245,7 @@ const parseFCPXML = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] =>
         sourceIn: finalInTC,
         sourceOut: finalOutTC,
         avType: type,
-        description: fileName + descSuffix
+        description: cleanFileName(fileName) + descSuffix
     });
   }
   return rawEntries;
@@ -224,7 +253,6 @@ const parseFCPXML = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] =>
 
 // 2. Avid List Tool / Log Exchange Parser
 const parseAvidList = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] => {
-  // Look for <Event> tags commonly found in Avid XML/ATN exports
   const events = getNodesCI(xmlDoc, "Event");
   console.log(`[Avid List Parser] Found ${events.length} events.`);
 
@@ -237,16 +265,13 @@ const parseAvidList = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] 
       const start = getNodeTextCI(evt, "SrcStart") || getNodeTextCI(evt, "Start");
       const end = getNodeTextCI(evt, "SrcEnd") || getNodeTextCI(evt, "End");
       
-      // Attempt to determine track from <Tracks> or <Type>
       let type = "V"; 
       const trackStr = getNodeTextCI(evt, "Tracks") || getNodeTextCI(evt, "Type");
       if (trackStr.toUpperCase().includes("A")) type = "A";
       if (trackStr.toUpperCase().includes("V") && trackStr.toUpperCase().includes("A")) type = "A/V";
       
-      // Filter blank events
       if (!clipName && !start) continue;
 
-      // Filter Generators
       const lowerName = (clipName || "").toLowerCase();
       if (lowerName === "filler" || lowerName.includes("color bar")) continue;
 
@@ -256,7 +281,7 @@ const parseAvidList = (xmlDoc: Document, frameRate: FrameRate): PullListEntry[] 
               sourceIn: start,
               sourceOut: end,
               avType: type,
-              description: clipName || "Unknown Avid Clip"
+              description: cleanFileName(clipName || "Unknown Avid Clip")
           });
       }
   }
@@ -299,13 +324,12 @@ export const parseXML = async (content: string, frameRate: FrameRate): Promise<P
       console.log(`Debug: Extracted ${rawEntries.length} total entries.`);
 
       if (rawEntries.length === 0) {
-         // Final Hail Mary check for any structure
          throw new Error("No valid clips found. This file does not appear to be a supported FCP7, Premiere, or Avid XML format.");
       }
 
       // Apply Handles (Skip entries that already had errors)
       const entriesWithHandles = rawEntries.map(entry => {
-        if (entry.description.includes("[TC ERROR]") || entry.description.includes("[NO SOURCE TC]")) {
+        if (entry.description.includes("[TC ERROR]") || entry.description.includes("[NO SOURCE TC]") || entry.description.includes("[INVALID TC]")) {
             return entry;
         }
         try {
