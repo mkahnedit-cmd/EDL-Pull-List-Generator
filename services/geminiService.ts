@@ -155,6 +155,10 @@ export const parseEDLWithGemini = async (
           // Double check filtering of unknown/bad data
           if (!entry.description || entry.description === "UNKNOWN_SOURCE") return false;
           if (!entry.tapeName || entry.tapeName === "UNKNOWN_TAPE") return false;
+          
+          // Exclude "Opt. #1" specifically
+          if (entry.description.trim() === "Opt. #1") return false;
+
           return true;
       })
       .map((entry: any) => {
