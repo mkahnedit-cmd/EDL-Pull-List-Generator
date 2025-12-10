@@ -29,6 +29,8 @@ General Rules:
 - Ignore generator items (slug, black, text) unless they refer to source media files.
 `;
 
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
 export default async function handler(req: any, res: any) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
@@ -63,7 +65,7 @@ export default async function handler(req: any, res: any) {
     ${edlContent}
   `;
 
-    const response = await ai.models.generateContent({
+    const generateConfig = {
       model: "gemini-2.5-flash",
       contents: prompt,
       config: {
@@ -89,9 +91,38 @@ export default async function handler(req: any, res: any) {
           }
         }
       }
-    });
+    };
 
-    const jsonText = response.text;
+    let response;
+    let lastError;
+    const MAX_RETRIES = 3;
+
+    // Retry Loop for 503/Overloaded errors
+    for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        response = await ai.models.generateContent(generateConfig);
+        break; // Success, exit loop
+      } catch (error: any) {
+        lastError = error;
+        // Check for 503 Service Unavailable or specific overload messages
+        const isOverloaded = error.status === 503 || 
+                             error.status === 429 || 
+                             (error.message && error.message.toLowerCase().includes('overloaded'));
+
+        if (isOverloaded && attempt < MAX_RETRIES) {
+          // Exponential backoff: 1000ms, 2000ms, 4000ms
+          const waitTime = 1000 * Math.pow(2, attempt - 1);
+          console.warn(`Gemini Model Overloaded (Attempt ${attempt}). Retrying in ${waitTime}ms...`);
+          await delay(waitTime);
+          continue;
+        }
+        
+        // If not a transient error or retries exhausted, throw it up
+        throw error;
+      }
+    }
+
+    const jsonText = response?.text;
     if (!jsonText) {
       return res.status(500).json({ error: "The AI service returned an empty response." });
     }
@@ -101,6 +132,8 @@ export default async function handler(req: any, res: any) {
 
   } catch (error: any) {
     console.error("API Route Error:", error);
-    return res.status(500).json({ error: error.message || "Internal Server Error" });
+    // Provide a clean error message to the client
+    const msg = error.message || "Internal Server Error";
+    return res.status(500).json({ error: msg });
   }
 }

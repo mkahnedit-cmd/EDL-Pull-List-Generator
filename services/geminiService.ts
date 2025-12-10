@@ -170,7 +170,14 @@ export const parseEDLWithGemini = async (
 
     if (!response.ok) {
       const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.error || `Server Error: ${response.status} ${response.statusText}`);
+      const errorMessage = errorData.error || response.statusText;
+      
+      // Check for specific Overloaded/503 errors and make them user friendly
+      if (errorMessage.toLowerCase().includes('overloaded') || response.status === 503) {
+         throw new Error("The AI model is currently overloaded due to high traffic. Please wait a moment and try again.");
+      }
+
+      throw new Error(errorMessage || `Server Error: ${response.status}`);
     }
 
     const parsed = await response.json();
@@ -231,7 +238,7 @@ export const parseEDLWithGemini = async (
 
   } catch (error: any) {
     // Passthrough specific validation errors
-    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit")) {
+    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit") || error.message.includes("overloaded")) {
       throw error;
     }
     
