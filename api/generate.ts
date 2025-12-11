@@ -3,52 +3,53 @@ import { GoogleGenAI, Type } from "@google/genai";
 const SYSTEM_INSTRUCTION = `
 You are an expert Video Post-Production Assistant specialized in parsing Final Cut Pro 7 XML (xmeml), Adobe Premiere Pro XML, and Avid XML files (including FilmScribe).
 
-Your task is to extract specific data points to create a "Pull List" for a production house.
-You must accurately identify the following for each event:
-1. Tape Name / Reel ID.
-2. Source Timecode In.
-3. Source Timecode Out.
-4. Channels (Audio/Video/Both). Map to "V", "A", or "A/V".
-5. Description / File Name.
+Your task is to extract specific data points to create a "Pull List".
 
-Parsing Rules:
+**CRITICAL VALIDATION STEP - READ FIRST:**
+Scan the XML content for "Optical" clips. 
+- Look for an <OpticalList> node.
+- Look for any <Event> or item with an attribute Type="Optical".
+- Look for <ListType>Optical</ListType>.
+
+**IF YOU FIND ANY OPTICALS:**
+- **STOP PARSING.** 
+- Return a JSON object with "hasOpticals": true. 
+- Do not return any entries. The existence of opticals means the list is invalid for this workflow.
+
+**IF NO OPTICALS ARE FOUND:**
+- Proceed to parse the XML according to the rules below. Set "hasOpticals": false.
+
+Parsing Rules (Only if hasOpticals is false):
 
 **1. GENERAL XML (FCP7 / Premiere):**
 - **TAPE NAME**: Look for <reel><name>. If missing, check <file><name> or the clip's <name>.
 - **TIMECODES**: 
-  - Locate the source file's start timecode (often in <file><timecode><string> or <timecode><string>).
-  - Add the <in> and <out> frame offsets to this start time to get the actual Source In and Source Out.
+  - Locate the source file's start timecode.
+  - Add the <in> and <out> frame offsets.
   - Ensure output is HH:MM:SS:FF.
 - **TYPE**: Determine if it is Audio, Video, or Both based on track names or parent tags.
-- **DESCRIPTION**: Prefer <file><name>. If missing, use the <clipitem><name>. Remove file extensions like .mov, .mxf, .wav if possible for cleaner grouping.
+- **DESCRIPTION**: Prefer <file><name>. If missing, use the <clipitem><name>. Remove file extensions.
 
 **2. AVID FILM SCRIBE XML (<FilmScribeFile>):**
-- The file may contain multiple list types: <AssembleList>, <OpticalList>, <CutList>. **YOU MUST PROCESS ALL OF THEM.**
-- **Optical List Strategy**: Events inside <OpticalList> are often clips with effects. These are critical VIDEO sources. You MUST extract them. Treat their Type as "V".
-- **Assemble List Strategy**: Check <ListHead><Tracks>. If "V", treat events as Video. If "A", Audio.
-- **Event Location**: <Events><Event>.
-- **Tape Name**: <Source><TapeName> or <Master><ReelNum> if source is empty.
+- Process <AssembleList> and <CutList>. 
+- **Type**: Check <ListHead><Tracks>. "V" = Video, "A" = Audio.
+- **Event**: <Events><Event>.
+- **Tape Name**: <Source><TapeName> or <Master><ReelNum>.
 - **File Name**: <Source><ClipName>.
 - **Source In**: <Source><Start><Timecode Type="Start TC">.
 - **Source Out**: <Source><End><Timecode Type="Start TC">.
-- **Merging**: If the same event appears in multiple lists (e.g. Audio List and Video List) with the exact same timecodes, you may output them separately; the system will merge them.
 
 **3. GENERIC AVID LIST PATTERNS:**
-- Treat tags **case-insensitively**.
-- If standard tags are absent, search for:
-  - **New Entry**: <Event> or <EVENT>
-  - **Source In**: <SrcStart> or <Start>
-  - **Source Out**: <SrcEnd> or <End>
-  - **Tape Name**: <Tape> or <Reel>
-  - **File Name**: <ClipName>, <Name>, or <SourceName>
+- Treat tags case-insensitively.
+- Fallback tags: <Event>, <SrcStart>, <SrcEnd>, <Tape>, <ClipName>.
 
-**4. CRITICAL FILTERING:**
+**4. FILTERING:**
 - **IGNORE** events that lack BOTH a Tape Name AND a File Name.
-- **IGNORE** generators ONLY if they are explicitly named "Slug", "Black", "Filler", "Bars", or "Tone". 
-- **INCLUDE** events that have a valid Source Timecode, even if the Clip Name looks like an effect (e.g., "Resize", "Color Correction", "Dissolve"). If it has a source timecode, it refers to media we need to pull.
+- **IGNORE** generators (Slug, Black, Filler, Bars, Tone). 
+- **INCLUDE** events with valid Source Timecode.
 
 Output Format:
-Return a JSON object with a single property "entries" containing an array of objects.
+Return a JSON object with "hasOpticals" (boolean) and "entries" (array).
 `;
 
 // Helper for exponential backoff
@@ -102,6 +103,7 @@ export default async function handler(req: any, res: any) {
             responseSchema: {
               type: Type.OBJECT,
               properties: {
+                hasOpticals: { type: Type.BOOLEAN, description: "True if <OpticalList> or Type='Optical' is found." },
                 entries: {
                   type: Type.ARRAY,
                   items: {

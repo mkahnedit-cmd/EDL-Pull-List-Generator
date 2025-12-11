@@ -141,6 +141,11 @@ export const parseEDLWithGemini = async (
 
     const parsed = await response.json();
 
+    // Check for specific Optical Error flag from API
+    if (parsed.hasOpticals) {
+      throw new Error("The uploaded XML contains 'Optical' clips. Please recreate the XML to include all clips and remove any effects that may be on a master clip.");
+    }
+
     if (!parsed.entries || !Array.isArray(parsed.entries)) {
         throw new Error("Unexpected response format from server.");
     }
@@ -194,7 +199,7 @@ export const parseEDLWithGemini = async (
     return consolidatedEntries;
 
   } catch (error: any) {
-    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit")) {
+    if (error.message.startsWith("Row") || error.message.startsWith("File Validation") || error.message.startsWith("No valid edit") || error.message.includes("Optical")) {
       throw error;
     }
     console.error("Gemini API Error:", error);
