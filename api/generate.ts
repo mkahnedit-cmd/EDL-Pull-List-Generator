@@ -23,17 +23,19 @@ Parsing Rules:
 - **DESCRIPTION**: Prefer <file><name>. If missing, use the <clipitem><name>. Remove file extensions like .mov, .mxf, .wav if possible for cleaner grouping.
 
 **2. AVID FILM SCRIBE XML (<FilmScribeFile>):**
-- The file may contain **MULTIPLE** <AssembleList> nodes. **YOU MUST PROCESS ALL EVENTS IN ALL LISTS.** Do not stop after the first list.
-- **Type**: Look at <AssembleList><ListHead><Tracks>. If it contains "V", events in this list are likely Video ("V"). If "A", they are Audio ("A"). If combined, "A/V".
-- **Event**: Located at <AssembleList><Events><Event>.
+- The file may contain multiple list types: <AssembleList>, <OpticalList>, <CutList>. **YOU MUST PROCESS ALL OF THEM.**
+- **Optical List Strategy**: Events inside <OpticalList> are often clips with effects. These are critical VIDEO sources. You MUST extract them. Treat their Type as "V".
+- **Assemble List Strategy**: Check <ListHead><Tracks>. If "V", treat events as Video. If "A", Audio.
+- **Event Location**: <Events><Event>.
 - **Tape Name**: <Source><TapeName> or <Master><ReelNum> if source is empty.
 - **File Name**: <Source><ClipName>.
 - **Source In**: <Source><Start><Timecode Type="Start TC">.
 - **Source Out**: <Source><End><Timecode Type="Start TC">.
+- **Merging**: If the same event appears in multiple lists (e.g. Audio List and Video List) with the exact same timecodes, you may output them separately; the system will merge them.
 
 **3. GENERIC AVID LIST PATTERNS:**
-- Treat tags **case-insensitively** (e.g., <CLIPITEM>, <ClipItem>, and <clipitem> are the same).
-- If standard <clipitem> tags are absent or malformed, search for:
+- Treat tags **case-insensitively**.
+- If standard tags are absent, search for:
   - **New Entry**: <Event> or <EVENT>
   - **Source In**: <SrcStart> or <Start>
   - **Source Out**: <SrcEnd> or <End>
@@ -41,9 +43,9 @@ Parsing Rules:
   - **File Name**: <ClipName>, <Name>, or <SourceName>
 
 **4. CRITICAL FILTERING:**
-- **IGNORE** any event that does not have a valid Tape Name OR a valid File Name. 
-- **IGNORE** generators (Slug, Black, Text, Generic, Bars and Tone, Color Matte, Filler).
-- **DO NOT** output items named "UNKNOWN_SOURCE" or "UNKNOWN_TAPE". If you cannot find the name, skip the item.
+- **IGNORE** events that lack BOTH a Tape Name AND a File Name.
+- **IGNORE** generators ONLY if they are explicitly named "Slug", "Black", "Filler", "Bars", or "Tone". 
+- **INCLUDE** events that have a valid Source Timecode, even if the Clip Name looks like an effect (e.g., "Resize", "Color Correction", "Dissolve"). If it has a source timecode, it refers to media we need to pull.
 
 Output Format:
 Return a JSON object with a single property "entries" containing an array of objects.
