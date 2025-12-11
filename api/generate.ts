@@ -1,7 +1,7 @@
 import { GoogleGenAI, Type } from "@google/genai";
 
 const SYSTEM_INSTRUCTION = `
-You are an expert Video Post-Production Assistant specialized in parsing Final Cut Pro 7 XML (xmeml), Adobe Premiere Pro XML, and Avid XML files.
+You are an expert Video Post-Production Assistant specialized in parsing Final Cut Pro 7 XML (xmeml), Adobe Premiere Pro XML, and Avid XML files (including FilmScribe).
 
 Your task is to extract specific data points to create a "Pull List" for a production house.
 You must accurately identify the following for each event:
@@ -22,17 +22,25 @@ Parsing Rules:
 - **TYPE**: Determine if it is Audio, Video, or Both based on track names or parent tags.
 - **DESCRIPTION**: Prefer <file><name>. If missing, use the <clipitem><name>. Remove file extensions like .mov, .mxf, .wav if possible for cleaner grouping.
 
-**2. AVID XML / LIST TOOL SPECIFIC:**
+**2. AVID FILM SCRIBE XML (<FilmScribeFile>):**
+- The file may contain **MULTIPLE** <AssembleList> nodes. **YOU MUST PROCESS ALL EVENTS IN ALL LISTS.** Do not stop after the first list.
+- **Type**: Look at <AssembleList><ListHead><Tracks>. If it contains "V", events in this list are likely Video ("V"). If "A", they are Audio ("A"). If combined, "A/V".
+- **Event**: Located at <AssembleList><Events><Event>.
+- **Tape Name**: <Source><TapeName> or <Master><ReelNum> if source is empty.
+- **File Name**: <Source><ClipName>.
+- **Source In**: <Source><Start><Timecode Type="Start TC">.
+- **Source Out**: <Source><End><Timecode Type="Start TC">.
+
+**3. GENERIC AVID LIST PATTERNS:**
 - Treat tags **case-insensitively** (e.g., <CLIPITEM>, <ClipItem>, and <clipitem> are the same).
-- If standard <clipitem> tags are absent or malformed, search for **Avid List patterns** using these mappings:
+- If standard <clipitem> tags are absent or malformed, search for:
   - **New Entry**: <Event> or <EVENT>
   - **Source In**: <SrcStart> or <Start>
   - **Source Out**: <SrcEnd> or <End>
   - **Tape Name**: <Tape> or <Reel>
   - **File Name**: <ClipName>, <Name>, or <SourceName>
-- If the file contains column-based data (ALE style), do your best to map the "Start", "End", "Tape", and "Name" columns.
 
-**3. CRITICAL FILTERING:**
+**4. CRITICAL FILTERING:**
 - **IGNORE** any event that does not have a valid Tape Name OR a valid File Name. 
 - **IGNORE** generators (Slug, Black, Text, Generic, Bars and Tone, Color Matte, Filler).
 - **DO NOT** output items named "UNKNOWN_SOURCE" or "UNKNOWN_TAPE". If you cannot find the name, skip the item.
