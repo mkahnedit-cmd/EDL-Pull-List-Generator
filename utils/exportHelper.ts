@@ -1,118 +1,69 @@
-import { PullListEntry } from '../types';
-import { utils, writeFile } from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type { PullListEntry } from '../types';
 
-export const generateExcel = (groupedData: Record<string, PullListEntry[]>, filename: string) => {
-  const wb = utils.book_new();
-  const ws_data: (string | number)[][] = [];
+type Groups = [string, PullListEntry[]][];
+const columns = ['Source In', 'Source Out', 'Type'];
 
-  const sortedKeys = Object.keys(groupedData).sort();
+function exportRows(entries: PullListEntry[]) {
+  return entries.map(entry => [entry.sourceIn, entry.sourceOut, entry.avType]);
+}
 
-  // Generator items to strictly exclude from the Excel export
-  const EXCLUDED_GENERATORS = new Set([
-      'slug', 
-      'black', 
-      'text', 
-      'generic', 
-      'bars and tone', 
-      'color matte'
-  ]);
-
-  sortedKeys.forEach(fileName => {
-    // Skip this list if it matches an excluded generator name
-    if (EXCLUDED_GENERATORS.has(fileName.toLowerCase())) {
-        return;
-    }
-
-    // 1. Section Header (File Name)
-    ws_data.push([`File Name: ${fileName}`]);
-    
-    // 2. Column Headers
-    ws_data.push(['Source IN', 'Source OUT', 'Type']);
-
-    // 3. Data Rows
-    groupedData[fileName].forEach(entry => {
-      ws_data.push([
-        entry.sourceIn,
-        entry.sourceOut,
-        entry.avType
-      ]);
+export async function generateExcel(groups: Groups): Promise<Blob> {
+  const { default: ExcelJS } = await import('exceljs');
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Pull List');
+  [24, 24, 14].forEach((width, index) => { sheet.getColumn(index + 1).width = width; });
+  for (const [name, entries] of groups) {
+    if (sheet.rowCount) sheet.addRow([]).height = 8;
+    const title = sheet.addRow([name]);
+    sheet.mergeCells(title.number, 1, title.number, columns.length);
+    const label = title.getCell(1);
+    label.font = { bold: true, size: 13, color: { argb: 'FF14453E' } };
+    label.alignment = { vertical: 'middle', wrapText: true };
+    title.height = 24 * Math.max(1, Math.ceil(name.length / 48));
+    const header = sheet.addRow(columns);
+    header.height = 26;
+    header.eachCell(cell => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF14453E' } };
+      cell.alignment = { vertical: 'middle', indent: 1 };
     });
-
-    // 4. Empty row to separate lists visually
-    ws_data.push([]); 
-  });
-
-  const ws = utils.aoa_to_sheet(ws_data);
-
-  // Set column widths for better readability
-  const wscols = [
-    { wch: 25 }, // Source IN / File Name
-    { wch: 25 }, // Source OUT
-    { wch: 10 }, // Type
-  ];
-  ws['!cols'] = wscols;
-
-  utils.book_append_sheet(wb, ws, "Pull List");
-  writeFile(wb, filename);
-};
-
-export const generatePDF = (groupedData: Record<string, PullListEntry[]>, filename: string) => {
-  const doc = new jsPDF();
-  
-  // Document Title
-  doc.setFontSize(18);
-  doc.text("Pull List", 14, 15);
-  
-  doc.setFontSize(10);
-  doc.setTextColor(100);
-  doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 22);
-  doc.setTextColor(0);
-
-  let finalY = 25;
-  const sortedKeys = Object.keys(groupedData).sort();
-
-  sortedKeys.forEach(fileName => {
-    // Check for page break room (approx header + 1 row height)
-    const pageHeight = doc.internal.pageSize.height;
-    if (finalY > pageHeight - 30) {
-      doc.addPage();
-      finalY = 20;
+    for (const row of exportRows(entries)) {
+      const line = sheet.addRow(row);
+      line.height = 20;
+      line.eachCell((cell, column) => {
+        if (line.number % 2 === 0) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F6F4' } };
+        if (column <= 2) cell.font = { name: 'Calibri', size: 11, color: { argb: 'FF14594E' } };
+        cell.alignment = { vertical: 'middle', indent: 1 };
+      });
     }
+  }
+  const bytes = new Uint8Array(await workbook.xlsx.writeBuffer());
+  return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
 
-    // Section Header
-    doc.setFontSize(12);
-    doc.setFont("helvetica", "bold");
-    doc.text(`File Name: ${fileName}`, 14, finalY);
-    
-    // Prepare Table Data
-    const tableBody = groupedData[fileName].map((entry, index) => [
-       index + 1,
-       entry.sourceIn,
-       entry.sourceOut,
-       entry.avType
-    ]);
-
-    // Draw Table
+export async function generatePDF(groups: Groups): Promise<Blob> {
+  const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
+  const doc = new jsPDF({ orientation: 'landscape' });
+  for (const [index, [name, entries]] of groups.entries()) {
+    if (index) doc.addPage();
     autoTable(doc, {
-      startY: finalY + 5,
-      head: [['#', 'Source IN', 'Source OUT', 'Type']],
-      body: tableBody,
+      head: [[{ content: name, colSpan: columns.length }], columns],
+      body: exportRows(entries),
       theme: 'striped',
-      headStyles: { fillColor: [30, 41, 59] }, // Slate 900ish matches app theme
-      styles: { fontSize: 10 },
-      margin: { left: 14 },
-      // Ensure we capture the end position of the table
-      didDrawPage: (data) => {
-         // could add footer here
-      }
+      headStyles: { fillColor: [20, 69, 62] },
+      alternateRowStyles: { fillColor: [241, 246, 244] },
+      margin: { top: 22, bottom: 17 },
+      styles: { fontSize: 9, overflow: 'linebreak' },
+      didDrawPage: () => {
+        doc.setFillColor(7, 134, 110);
+        doc.rect(14, 9, 1.4, 6, 'F');
+        doc.setTextColor(20, 69, 62);
+        doc.setFontSize(16);
+        doc.text('Pull List', 18, 14);
+        doc.setFontSize(9);
+        doc.text(`Page ${doc.getNumberOfPages()}`, 14, doc.internal.pageSize.getHeight() - 9);
+      },
     });
-
-    // Update finalY for the next loop
-    // @ts-ignore - lastAutoTable is added by the plugin
-    finalY = doc.lastAutoTable.finalY + 15;
-  });
-
-  doc.save(filename);
-};
+  }
+  return doc.output('blob');
+}

@@ -1,242 +1,180 @@
-import React, { useState, useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { PanelTop, Download, Layers3, ArrowRight, HardDrive, SlidersHorizontal, ListVideo } from 'lucide-react';
 import { FileUploader } from './components/FileUploader';
 import { ResultsTable } from './components/ResultsTable';
-import { FrameRate, PullListEntry } from './types';
-import { parseEDLWithGemini } from './services/geminiService';
-import { generateExcel, generatePDF } from './utils/exportHelper';
-import { Clapperboard, Loader2, Sparkles, Settings2, AlertCircle, AlertTriangle, ExternalLink, FileSpreadsheet, FileText } from 'lucide-react';
+import { importPullList } from './services/importPullList';
+import type { ParseResult, PullListEntry } from './types';
+import './styles.css';
 
-const App: React.FC = () => {
-  const [fileContent, setFileContent] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [entries, setEntries] = useState<PullListEntry[]>([]);
-  const [frameRate, setFrameRate] = useState<FrameRate>(FrameRate.FPS_23_98);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+const frameRates = [['24', '23.976 / 24'], ['25', '25'], ['30', '29.97 / 30'], ['50', '50'], ['60', '59.94 / 60']];
 
-  // Group valid entries by File Name (Description)
-  const groupedEntries = useMemo(() => {
-    if (entries.length === 0) return {};
-
-    return entries.reduce((acc, entry) => {
-      const key = entry.description || "Unknown File";
-      if (!acc[key]) {
-        acc[key] = [];
-      }
-      acc[key].push(entry);
-      return acc;
-    }, {} as Record<string, PullListEntry[]>);
-  }, [entries]);
-
-  const sortedGroupKeys = useMemo(() => {
-    return Object.keys(groupedEntries).sort();
-  }, [groupedEntries]);
-
-  const handleFileLoaded = (content: string, name: string) => {
-    setFileContent(content);
-    setFileName(name);
-    setEntries([]); // Reset previous results
-    setError(null);
-  };
-
-  const handleProcess = async () => {
-    if (!fileContent) return;
-
-    setIsProcessing(true);
-    setError(null);
-    try {
-      // Use the Gemini Service again
-      const parsedData = await parseEDLWithGemini(fileContent, frameRate);
-      setEntries(parsedData);
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred processing the list.");
-    } finally {
-      setIsProcessing(false);
+async function readSource(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe || bytes[0] === 0x3c && bytes[1] === 0
+    ? 'utf-16le'
+    : bytes[0] === 0xfe && bytes[1] === 0xff || bytes[0] === 0 && bytes[1] === 0x3c
+      ? 'utf-16be' : 'utf-8';
+  const declared = encoding === 'utf-8'
+    ? /^\s*<\?xml[^>]*encoding\s*=\s*["']([^"']+)/i.exec(new TextDecoder().decode(bytes.subarray(0, 256)))?.[1]
+    : undefined;
+  try {
+    return new TextDecoder(declared || encoding, { fatal: true }).decode(bytes);
+  } catch {
+    if (!declared && encoding === 'utf-8' && /\.edl$/i.test(file.name)) {
+      return new TextDecoder('windows-1252').decode(bytes);
     }
-  };
+    throw new Error('The file could not be decoded. Re-export it as UTF-8 or UTF-16.');
+  }
+}
 
-  const getExportName = (ext: string) => {
-    return fileName ? fileName.replace(/\.[^/.]+$/, "") + "_pull_list." + ext : "pull_list." + ext;
-  };
+export default function App() {
+  const [file, setFile] = useState<File>();
+  const [fps, setFps] = useState(24);
+  const [result, setResult] = useState<ParseResult>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState('');
+  const revision = useRef(0);
+  const groups = useMemo(() => {
+    const grouped = new Map<string, PullListEntry[]>();
+    for (const entry of result?.entries ?? []) {
+      const group = grouped.get(entry.description) ?? [];
+      group.push(entry);
+      grouped.set(entry.description, group);
+    }
+    return [...grouped].sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [result]);
 
-  const handleExportExcel = () => {
-    if (entries.length === 0) return;
-    generateExcel(groupedEntries, getExportName('xlsx'));
-  };
+  function reset() {
+    revision.current += 1;
+    setError('');
+    setResult(undefined);
+    setBusy('');
+  }
 
-  const handleExportPDF = () => {
-    if (entries.length === 0) return;
-    generatePDF(groupedEntries, getExportName('pdf'));
-  };
+  function selectFile(next: File) {
+    reset();
+    setFile(undefined);
+    if (!/\.(xml|edl)$/i.test(next.name)) {
+      setError('Choose a file ending in .xml or .edl.');
+      return;
+    }
+    setFile(next);
+  }
+
+  async function generate() {
+    if (!file) return;
+    reset();
+    const request = revision.current;
+    setBusy('Reading source…');
+    try {
+      const content = await readSource(file);
+      if (request === revision.current) setResult(importPullList(content, fps));
+    } catch (failure) {
+      if (request === revision.current) setError(failure instanceof Error ? failure.message : 'Import failed.');
+    } finally {
+      if (request === revision.current) setBusy('');
+    }
+  }
+
+  async function exportList(format: 'xlsx' | 'pdf') {
+    const request = revision.current;
+    const filename = `${file?.name.replace(/\.[^.]+$/, '') || 'sequence'}_pull_list.${format}`;
+    setError('');
+    setBusy('Preparing download…');
+    try {
+      const { generateExcel, generatePDF } = await import('./utils/exportHelper');
+      if (request !== revision.current) return;
+      const blob = format === 'xlsx' ? await generateExcel(groups) : await generatePDF(groups);
+      if (request !== revision.current) return;
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      if (request === revision.current) setError('Download failed. Try exporting again.');
+    } finally {
+      if (request === revision.current) setBusy('');
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 selection:bg-blue-500/30 font-sans">
-      
-      {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/50 backdrop-blur-sm sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="bg-blue-600 p-2 rounded-lg shadow-lg shadow-blue-900/20">
-              <Clapperboard size={24} className="text-white" />
-            </div>
-            <h1 className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-indigo-400">
-              Pull List Generator
-            </h1>
+    <>
+      <header className="mast">
+        <div className="layout topbar">
+          <span className="brand"><PanelTop size={18} aria-hidden="true" /> Pull List Generator</span>
+          <span className="privacy"><HardDrive size={15} aria-hidden="true" /> Local processing</span>
+        </div>
+        <div className="layout intro">
+          <div>
+            <h1>Pull list workspace</h1>
+            <p>Import a timeline, review the source ranges, and export your pulls.</p>
+          </div>
+          <div className="timeline-art" aria-hidden="true">
+            <div className="ruler" />
+            <div className="video-track"><i /><i /><i /></div>
+            <div className="audio-track"><i /><i /></div>
+            <div className="playhead" />
           </div>
         </div>
       </header>
-
-      <main className="max-w-7xl mx-auto px-6 py-12 space-y-8">
-        
-        {/* Intro Text */}
-        <div className="max-w-2xl">
-          <h2 className="text-3xl font-semibold text-white mb-3">Convert XML to Production Pull Lists</h2>
-          <p className="text-slate-400 text-lg">
-            Upload your sequence file, select your timeline frame rate, and generate a clean, formatted pull list in Excel or PDF.
-            <br/>
-            <span className="text-sm text-slate-500 mt-2 block">Supports: Final Cut Pro 7 / Premiere Pro / Avid XML (.xml)</span>
-          </p>
-        </div>
-
-        {/* Control Panel Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          
-          {/* Left Column: Input & Settings */}
-          <div className="space-y-6 lg:col-span-1">
-            
-            {/* 1. File Upload */}
-            <div className="space-y-3">
-              <label className="text-sm font-medium text-slate-300 uppercase tracking-wide">
-                1. Upload Source
-              </label>
-              <FileUploader onFileLoaded={handleFileLoaded} fileName={fileName} />
-            </div>
-
-            {/* 2. Frame Rate Settings */}
-            <div className="space-y-3">
-              <div className="flex items-center gap-2 text-sm font-medium text-slate-300 uppercase tracking-wide">
-                <span>2. Timeline Settings</span>
-                <Settings2 size={14} className="text-slate-500" />
-              </div>
-              
-              <div className="bg-slate-900 rounded-lg p-1 border border-slate-800 flex relative">
-                 <button
-                    onClick={() => setFrameRate(FrameRate.FPS_23_98)}
-                    className={`flex-1 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
-                      frameRate === FrameRate.FPS_23_98
-                        ? 'bg-blue-600 text-white shadow-md'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                 >
-                   23.98 fps
-                 </button>
-                 <button
-                    onClick={() => setFrameRate(FrameRate.FPS_29_97)}
-                    className={`flex-1 py-2 text-sm font-medium rounded-md transition-all duration-200 ${
-                      frameRate === FrameRate.FPS_29_97
-                        ? 'bg-blue-600 text-white shadow-md'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                 >
-                   29.97 fps
-                 </button>
-              </div>
-              <p className="text-xs text-slate-500 px-1">
-                Selected: <span className="text-blue-400 font-mono">{frameRate}</span>
-              </p>
-            </div>
-
-            {/* 3. Action Button */}
-            <button
-              onClick={handleProcess}
-              disabled={!fileContent || isProcessing}
-              className={`w-full py-4 rounded-lg font-bold text-lg flex items-center justify-center gap-2 transition-all shadow-lg
-                ${!fileContent || isProcessing 
-                  ? 'bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700' 
-                  : 'bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-blue-900/30 hover:scale-[1.02] active:scale-[0.98]'
-                }`}
-            >
-              {isProcessing ? (
-                <>
-                  <Loader2 className="animate-spin" />
-                  AI Processing...
-                </>
-              ) : (
-                <>
-                  <Sparkles size={20} />
-                  Generate Pull List
-                </>
-              )}
+      <main className="layout">
+        <div className="workspace">
+          <section className="panel settings">
+            <h2><SlidersHorizontal size={18} aria-hidden="true" /> Import settings</h2>
+            <FileUploader onSelect={selectFile} fileName={file?.name} />
+            <p className="hint">Premiere / FCP 7 XML, Avid list XML, or CMX 3600 EDL</p>
+            <label htmlFor="fps">Frame rate fallback</label>
+            <select id="fps" value={fps} onChange={event => {
+              reset();
+              setFps(Number(event.target.value));
+            }}>
+              {frameRates.map(([value, label]) => <option key={value} value={value}>{label} fps</option>)}
+            </select>
+            <p className="hint">Set the rate when the file lacks timecode rate metadata.</p>
+            <button type="button" className="primary" onClick={generate} disabled={!file || Boolean(busy)}>
+              Generate pull list <ArrowRight size={17} aria-hidden="true" />
             </button>
-
-            {error && (
-              <div className="bg-red-500/10 border border-red-500/50 rounded-lg p-4 flex flex-col gap-2 text-red-200 text-sm animate-in fade-in slide-in-from-top-2">
-                <div className="flex items-start gap-3">
-                  <AlertCircle size={18} className="mt-0.5 shrink-0 text-red-400" />
-                  <p className="leading-snug">{error}</p>
-                </div>
-                {error.toLowerCase().includes('api key') && (
-                  <a 
-                    href="https://aistudio.google.com/app/apikey"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="ml-8 flex items-center gap-1 text-blue-400 hover:text-blue-300 underline underline-offset-2 text-xs font-medium w-fit transition-colors"
-                  >
-                    Get a free API Key <ExternalLink size={10} />
-                  </a>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Right Column: Output */}
-          <div className="lg:col-span-2 space-y-4">
-             <div className="flex items-center justify-between">
-                <label className="text-sm font-medium text-slate-300 uppercase tracking-wide">
-                  3. Output Preview
-                </label>
-                {entries.length > 0 && (
-                  <div className="flex gap-2">
-                    <button
-                      onClick={handleExportExcel}
-                      className="flex items-center gap-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium rounded-md transition-colors shadow-lg shadow-emerald-900/20"
-                      title="Export as Excel"
-                    >
-                      <FileSpreadsheet size={16} />
-                      Excel
-                    </button>
-                    <button
-                      onClick={handleExportPDF}
-                      className="flex items-center gap-2 px-3 py-2 bg-rose-600 hover:bg-rose-500 text-white text-sm font-medium rounded-md transition-colors shadow-lg shadow-rose-900/20"
-                      title="Export as PDF"
-                    >
-                      <FileText size={16} />
-                      PDF
-                    </button>
-                  </div>
-                )}
-             </div>
-
-             {entries.length === 0 ? (
-               <div className="text-center py-12 text-slate-500 border border-slate-800 rounded-lg bg-slate-900/30">
-                 <p>No valid entries found. Process a file to see results.</p>
-               </div>
-             ) : (
-               // Render a table for each File Name (Group)
-               sortedGroupKeys.map(fileNameKey => (
-                 <ResultsTable 
-                   key={fileNameKey} 
-                   title={fileNameKey} 
-                   entries={groupedEntries[fileNameKey]} 
-                 />
-               ))
-             )}
-          </div>
-
+            {busy && <p role="status">{busy}</p>}
+            {error && <p className="error" role="alert">{error}</p>}
+          </section>
+          <section className="panel results">
+            <div className="results-header">
+              <div><h2><Layers3 size={19} aria-hidden="true" /> Source ranges</h2>{result && <p role="status">{result.entries.length} ranges · {groups.length} {groups.length === 1 ? 'source' : 'sources'}</p>}</div>
+              {result && <div className="exports">
+                <button type="button" disabled={Boolean(busy)} onClick={() => exportList('xlsx')}><Download size={16} /> Excel</button>
+                <button type="button" disabled={Boolean(busy)} onClick={() => exportList('pdf')}><Download size={16} /> PDF</button>
+              </div>}
+            </div>
+            {!result && <div className="empty"><span className="empty-icon"><ListVideo size={31} aria-hidden="true" /></span>
+              <h3>{file ? 'Ready to generate' : 'Waiting for a timeline'}</h3>
+              <p>{file ? 'Generate the pull list to review your source ranges.' : 'Choose an XML or EDL to get started.'}</p></div>}
+            {result && <div className="results-body">
+              {result.motionEdits.length > 0 && <section className="warnings motion-warning" aria-label="Motion adapter warning">
+                <h3>Check source coverage for motion effects</h3>
+                <p>This export contains a motion adapter or speed effect. A combined pull may miss frames used by the effect.</p>
+                <ol>
+                  <li>Open the affected edit in your timeline. Use Match Frame on its first and last visible frames and note the original source timecodes.</li>
+                  <li>For a freeze, check the held frame. For a speed ramp or direction change, also check the frames at each turning point.</li>
+                  <li>Check that the pull for that source covers the earliest and latest frames used, with one second of handles where media allows. If it falls short, extend the pull before sending it.</li>
+                </ol>
+                <details><summary>Show affected edits ({result.motionEdits.length})</summary>
+                  <ul>{result.motionEdits.map((edit, index) => <li key={index}>{edit}</li>)}</ul>
+                </details>
+              </section>}
+              {result.warnings.length > 0 && <details className="warnings" open>
+                <summary>Review {result.warnings.length} import {result.warnings.length === 1 ? 'warning' : 'warnings'}</summary>
+                <ul>{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+              </details>}
+              {groups.map(([title, entries]) => <ResultsTable key={title} title={title} entries={entries} />)}
+            </div>}
+            <footer className="rules"><span>Source handles <b>1 sec in / out</b></span><span>Merge gap <b>≤ 5 sec after handles</b></span></footer>
+          </section>
         </div>
       </main>
-    </div>
+    </>
   );
-};
-
-export default App;
+}

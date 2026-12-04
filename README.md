@@ -1,20 +1,35 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# Pull List Generator
 
-# Run and deploy your AI Studio app
+Generate source-footage pull lists from Premiere Pro / Final Cut Pro 7 XML,
+Avid FilmScribe Assemble and Cut List XML, or CMX 3600 EDL. The browser reads
+the source directly. No API key or import server is required.
 
-This contains everything you need to run your app locally.
+## Run locally
 
-View your app in AI Studio: https://ai.studio/apps/drive/16omR90cYn8u73ZsWGeQ38k85s4rWU9cs
+Use Node.js 22.12 or later.
 
-## Run Locally
+```sh
+npm ci
+npm run dev
+npm run check
+npm test
+npm run build
+```
 
-**Prerequisites:**  Node.js
+Deploy the generated `dist` directory to a static host.
 
+## Generate a list
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. Export one timeline as XML or EDL, then choose or drop the file.
+2. Set the timeline frame rate for an EDL or an XML without frame-rate metadata.
+3. Generate the pull list, review any import warnings, and download Excel or PDF.
+
+The app adds one second of handles at the nominal frame rate and clamps
+preroll to zero. It combines ranges within five seconds after applying handles
+when clip name, reel, and source timecode format match. Linked audio and video
+in those ranges appear as A/V. Drop-frame timecode uses semicolons in the results.
+Ranges preserve file and reel names independently.
+
+Modern Final Cut Pro FCPXML uses a different format. Nested timelines,
+time remaps, and nonstandard exporter dialects may need to be flattened or
+checked against the source timeline before using the list for a pull.
