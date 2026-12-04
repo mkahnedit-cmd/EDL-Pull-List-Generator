@@ -1,75 +1,38 @@
-import { FrameRate } from '../types';
+export interface Clock {
+  fps: number;
+  drop: boolean;
+}
 
-const getFPS = (rate: FrameRate): number => {
-  return rate === FrameRate.FPS_23_98 ? 24 : 30;
-};
+export function timecodeToFrames(value: string, { fps, drop }: Clock): number {
+  const match = /^(\d{1,2}):(\d{2}):(\d{2})([:;])(\d{2})$/.exec(value);
+  if (!match) throw new Error(`Invalid timecode: ${value}`);
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  const seconds = Number(match[3]);
+  const frames = Number(match[5]);
+  if (hours >= 24 || minutes >= 60 || seconds >= 60 || frames >= fps || (match[4] === ';' && !drop)
+    || (drop && minutes % 10 !== 0 && seconds === 0 && frames < 2)) {
+    throw new Error(`Invalid timecode: ${value}`);
+  }
+  const totalMinutes = hours * 60 + minutes;
+  return ((totalMinutes * 60 + seconds) * fps + frames)
+    - (drop ? 2 * (totalMinutes - Math.floor(totalMinutes / 10)) : 0);
+}
 
-export const isDropFrame = (tc: string, rate: FrameRate): boolean => {
-  // If user selected 23.98, assume NDF.
-  if (rate === FrameRate.FPS_23_98) return false;
-  // If 29.97, check separator; typically ';' indicates Drop Frame in CMX3600
-  return tc.indexOf(';') > -1;
-};
+export function framesPerDay({ fps, drop }: Clock): number {
+  return 86400 * fps - (drop ? 2592 : 0);
+}
 
-export const timecodeToFrames = (tc: string, rate: FrameRate): number => {
-  const fps = getFPS(rate);
-  const drop = isDropFrame(tc, rate);
-  const parts = tc.split(/[:;]/).map(Number);
-  const [hh, mm, ss, ff] = parts;
-
-  let totalFrames = ((hh * 60 + mm) * 60 + ss) * fps + ff;
-
+export function framesToTimecode(frames: number, clock: Clock): string {
+  const { fps, drop } = clock;
+  let frame = frames % framesPerDay(clock);
   if (drop) {
-    const totalMinutes = hh * 60 + mm;
-    // Drop 2 frames every minute, except every 10th minute
-    const drops = 2 * (totalMinutes - Math.floor(totalMinutes / 10));
-    totalFrames -= drops;
+    const blocks = Math.floor(frame / 17982);
+    const remainder = frame % 17982;
+    frame += 18 * blocks + 2 * Math.max(0, Math.floor((remainder - 2) / 1798));
   }
-  return totalFrames;
-};
-
-export const framesToTimecode = (frames: number, rate: FrameRate, useDrop: boolean): string => {
-  const fps = getFPS(rate);
-  
-  // Calculate frames per 24 hours to handle wrapping
-  let framesPerDay = fps * 60 * 60 * 24;
-  if (useDrop) {
-    const totalMinutesInDay = 24 * 60;
-    const dropsInDay = 2 * (totalMinutesInDay - Math.floor(totalMinutesInDay / 10));
-    framesPerDay -= dropsInDay;
-  }
-
-  // Handle wrapping (modulo)
-  // Ensure positive result for negative inputs
-  let f = ((frames % framesPerDay) + framesPerDay) % framesPerDay;
-
-  if (useDrop) {
-    // Convert absolute frames back to DF timecode
-    // Algorithm from SMPTE standard approximation
-    const D = Math.floor(f / 17982);
-    const M = f % 17982;
-    f +=  18 * D + 2 * Math.floor((M - 2) / 1798);
-  }
-
-  const ff = f % fps;
-  const sTotal = Math.floor(f / fps);
-  const ss = sTotal % 60;
-  const mTotal = Math.floor(sTotal / 60);
-  const mm = mTotal % 60;
-  const hh = Math.floor(mTotal / 60);
-
-  const pad = (n: number) => n.toString().padStart(2, '0');
-  const sep = useDrop ? ';' : ':';
-  
-  return `${pad(hh)}:${pad(mm)}:${pad(ss)}${sep}${pad(ff)}`;
-};
-
-export const applyHandle = (tc: string, rate: FrameRate, seconds: number): string => {
-  const fps = getFPS(rate);
-  const framesToAdd = seconds * fps; // 1 second * fps = 24 or 30 frames
-  
-  const currentFrames = timecodeToFrames(tc, rate);
-  const useDrop = isDropFrame(tc, rate);
-  
-  return framesToTimecode(currentFrames + framesToAdd, rate, useDrop);
-};
+  const seconds = Math.floor(frame / fps);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(pad).join(':')
+    + (drop ? ';' : ':') + pad(frame % fps);
+}
